@@ -3,3 +3,5 @@ __pycache__/
 *.png
 *.old
 untitled0.py
+.venv
+.idea

@@ -126,13 +126,13 @@ def four_point_transform(image, pts):
         [Variablesglobales.border_size, Variablesglobales.border_size_vert],
         [Variablesglobales.maxWidth + Variablesglobales.border_size, Variablesglobales.border_size_vert],
         [Variablesglobales.maxWidth + Variablesglobales.border_size, Variablesglobales.maxHeight + Variablesglobales.border_size_vert],
-        [Variablesglobales.border_size, Variablesglobales.maxHeight+ Variablesglobales.border_size_vert]], dtype = "float32") 
+        [Variablesglobales.border_size, Variablesglobales.maxHeight + Variablesglobales.border_size_vert]], dtype ="float32")
     # compute the perspective transform matrix and then apply it
     # il utilise comme points initiaux les coordonnées des ARUCO
     #print("from",rect)
     #print("to",dst)
     M = cv2.getPerspectiveTransform(rect, dst)
-    warped = cv2.warpPerspective(image, M, (Variablesglobales.maxWidth + 2*Variablesglobales.border_size, Variablesglobales.maxHeight + Variablesglobales.border_size + Variablesglobales.border_size_vert))
+    warped = cv2.warpPerspective(image, M, (Variablesglobales.maxWidth + 2 * Variablesglobales.border_size, Variablesglobales.maxHeight + Variablesglobales.border_size + Variablesglobales.border_size_vert))
     # return the warped image
     return warped
 #***************************************************************************

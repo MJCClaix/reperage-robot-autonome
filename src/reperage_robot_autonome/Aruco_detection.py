@@ -29,7 +29,6 @@ import socket
 import struct
 import cv2 # Import the OpenCV library
 import numpy as np # Import Numpy library
-import Variablesglobales
 from ArucoDetection_definitions import *
 #import keyboard
 
@@ -182,8 +181,8 @@ def camera_compensation(x_coordinate, y_coordinate):
     # distance camera en X = 200 + 400/2 - 40/4.625 = 200 + 200 - 9 = 391 points
     # les coordonnées doivent etre exprimée dans le reperere de l'image modifiée
     
-    x_camera = -40/Variablesglobales.coef_red  + Variablesglobales.maxWidth/2 + Variablesglobales.border_size  #-200
-    y_camera = 200/Variablesglobales.coef_red + 570/Variablesglobales.coef_red + Variablesglobales.maxHeight + Variablesglobales.border_size_vert #400
+    x_camera = -40 / Variablesglobales.coef_red + Variablesglobales.maxWidth / 2 + Variablesglobales.border_size  #-200
+    y_camera = 200 / Variablesglobales.coef_red + 570 / Variablesglobales.coef_red + Variablesglobales.maxHeight + Variablesglobales.border_size_vert #400
     #x_camera = 591
     #y_camera = 649
     print(f"xcam: {x_camera}")
