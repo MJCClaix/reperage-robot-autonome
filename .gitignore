@@ -5,3 +5,4 @@ __pycache__/
 untitled0.py
 .venv
 .idea
+*.rdb

@@ -1,7 +1,7 @@
 le 09/07/25
 
 la partie graphique n'est pas mal
-il faut revoir la partie coordonnées et repere xy
+il faut revoir la partie coordonnées et repère xy
 *
 en X, le robot aligné verticalement avec un code s'affiche 15mm trop à droite
 pour toute la largeur.
@@ -10,7 +10,7 @@ en Y on est nickel !
 
 
 hcamera = 1640
-y = 200 camera -> bords pite
+y = 200 camera -> bords piste
 X = 40 camera -> centre piste gauche
 hrobot 350
 

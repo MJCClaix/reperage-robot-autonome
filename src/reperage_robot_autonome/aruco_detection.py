@@ -14,119 +14,24 @@ Lancer ce fichier directement (python aruco_detection.py) : les modules du proje
 sont importés par leur nom simple, ce qui ne marche que dans ce dossier.
 """
 import redis
-import time
 import math
-import socket
-import struct
-import cv2
-import numpy as np
 from aruco_detection_definitions import *
+import numpy as np
 
-# Active l'écriture des positions dans Redis (nécessite un serveur sur localhost:6379)
-reseau1 = True
+from reperage_robot_autonome.config_manager import Config
+from reperage_robot_autonome.network import RedisClient
+from reperage_robot_autonome.paths import config_path
 
-# ─── Connexion TCP vers le PC de contrôle (désactivée dans le flux principal) ───
+config = Config.load_from_yml(config_path)
+calibration = config.calibration
+# mm par pixel (1800 mm / 800 px avec configs.yml)
+coef_red = calibration.track.real_width_mm / calibration.track.width_px
+# Hauteur de l'image redressée entre les balises du bas et du haut (pixels)
+max_height = int(calibration.track.width_px * calibration.track.real_height_mm / calibration.track.real_width_mm)
 
-def tcp_connect():
-    """Ouvre ou rouvre la connexion TCP vers TCP_HOST:TCP_PORT.
+WINDOW_FLAGS = cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO
 
-    En cas d'échec, tcp_socket reste à None.
-    """
-    global tcp_socket
-    try:
-        if tcp_socket:
-            tcp_socket.close()
-        tcp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        tcp_socket.settimeout(2.0)
-        tcp_socket.connect((TCP_HOST, TCP_PORT))
-        print(f"[TCP] Connecté à {TCP_HOST}:{TCP_PORT}")
-    except Exception as e:
-        print(f"[TCP] Erreur connexion : {e}")
-        tcp_socket = None
-
-
-def tcp_send_position(x_mm, y_mm, angle):
-    """Envoie x_mm, y_mm (mm) et angle (degrés) en 3 entiers signés 32 bits big-endian.
-
-    Format struct '>iii', soit 12 octets. angle doit être un entier, sinon
-    struct.pack échoue et la connexion est rouverte.
-    """
-    global tcp_socket
-    try:
-        if tcp_socket is None:
-            tcp_connect()
-        if tcp_socket:
-            print(f"x_mm: {int(x_mm)}")
-            print(f"y_mm: {int(y_mm)}")
-            print(f"angle: {angle}")
-            data = struct.pack('>iii', int(x_mm), int(y_mm), angle)
-            tcp_socket.sendall(data)
-    except Exception as e:
-        print(f"[TCP] Erreur envoi1 : {e} — reconnexion...")
-        tcp_socket = None
-        tcp_connect()
-
-
-# Active la liaison TCP ; aucun envoi n'a lieu tant que tcp_send_position est commenté dans main()
-reseau2 = True
-TCP_HOST = "192.168.1.3"
-TCP_PORT = 80
-tcp_socket = None  # socket persistante, None tant qu'elle n'est pas connectée
-
-# ─── Géométrie et calibration ───
-# Valeurs mesurées sur le montage (voir « Dimensions piste et accessoires.txt »).
-# Les longueurs sont en pixels de l'image redressée, sauf mention contraire.
-
-# Marge latérale entre le bord de l'image et la piste
-variables_globales.border_size = 400
-# Marge au-dessus des balises du haut, pour voir au-delà de la table
-variables_globales.border_size_vert = 300
-# Largeur entre les balises du bas
-variables_globales.max_width = 800
-# Hauteur de la cible ArUco sur le robot, en mm
-variables_globales.hrobot = 60
-# Hauteur de la caméra au-dessus de la table, en mm (1640 mm dans l'ancienne calibration)
-variables_globales.camera = 1010
-# Hauteur entre les balises, proportionnelle à max_width (800 mm / 1800 mm réels)
-variables_globales.max_height = int((variables_globales.max_width * 800) / 1800)  # environ 355 px
-# Conversion px -> mm : 1800 mm pour 800 px entre les balises du bas.
-# Valeurs arrondies : la piste mesure 1850 x 860 mm entre les centres des balises.
-variables_globales.coef_red = 1800 / 800  # mm par pixel
-
-# Instant de démarrage. La condition start_time < current_time, utilisée dans main(),
-# est donc toujours vraie : c'est une garde sans effet.
-start_time = time.time()
-# Dictionnaire des balises de la table (IDs 20 à 23)
-desired_aruco_dictionary1 = "DICT_4X4_50"
-start_time = time.time()
-# Dictionnaire des balises du robot. main() utilise dictionary1 pour les deux.
-desired_aruco_dictionary2 = "DICT_4X4_50"
-
-# Dictionnaires ArUco disponibles dans OpenCV, indexés par leur nom
-ARUCO_DICT = {
-  "DICT_4X4_50": cv2.aruco.DICT_4X4_50,
-  "DICT_4X4_100": cv2.aruco.DICT_4X4_100,
-  "DICT_4X4_250": cv2.aruco.DICT_4X4_250,
-  "DICT_4X4_1000": cv2.aruco.DICT_4X4_1000,
-  "DICT_5X5_50": cv2.aruco.DICT_5X5_50,
-  "DICT_5X5_100": cv2.aruco.DICT_5X5_100,
-  "DICT_5X5_250": cv2.aruco.DICT_5X5_250,
-  "DICT_5X5_1000": cv2.aruco.DICT_5X5_1000,
-  "DICT_6X6_50": cv2.aruco.DICT_6X6_50,
-  "DICT_6X6_100": cv2.aruco.DICT_6X6_100,
-  "DICT_6X6_250": cv2.aruco.DICT_6X6_250,
-  "DICT_6X6_1000": cv2.aruco.DICT_6X6_1000,
-  "DICT_7X7_50": cv2.aruco.DICT_7X7_50,
-  "DICT_7X7_100": cv2.aruco.DICT_7X7_100,
-  "DICT_7X7_250": cv2.aruco.DICT_7X7_250,
-  "DICT_7X7_1000": cv2.aruco.DICT_7X7_1000,
-  "DICT_ARUCO_ORIGINAL": cv2.aruco.DICT_ARUCO_ORIGINAL
-}
-
-
-# ─── Détection ───
-
-def get_markers(vid_frame, aruco_dictionary, aruco_parameters):
+def get_markers(img, aruco_dictionary, aruco_parameters) -> tuple[list[np.ndarray], list[int] | None]:
     """Détecte les balises ArUco présentes dans vid_frame.
 
     Retour : (bboxes, ids_sorted). bboxes contient les coins de chaque balise.
@@ -135,15 +40,21 @@ def get_markers(vid_frame, aruco_dictionary, aruco_parameters):
     ids_sorted vaut None. Le détecteur est recréé à chaque appel.
     """
     detector = cv2.aruco.ArucoDetector(aruco_dictionary, aruco_parameters)
-    bboxes, ids, rejected = detector.detectMarkers(vid_frame)
-    if ids is not None:
-        ids_sorted = []
-        for id_number in ids:
-            ids_sorted.append(id_number)
-    else:
-        ids_sorted = ids
-    return bboxes, ids_sorted
+    bboxes, ids, rejected = detector.detectMarkers(img)
 
+    ids_list: list[int] | None = list(ids) if ids is not None else None
+
+    bboxes_list: list[np.ndarray] = list(bboxes)
+
+    return bboxes_list, ids_list
+
+# Origine de la piste dans l'image redressée. La calibration d'origine donne (287, 186) avec
+# des marges de 400 / 300 px : on décale ces valeurs quand les marges changent, pour que
+# les coordonnées en mm restent les mêmes.
+OFFSET_X = calibration.margins.side_px - 400
+OFFSET_Y = calibration.margins.top_px - 300
+ORIGIN_X = 287 + OFFSET_X
+ORIGIN_Y = 186 + OFFSET_Y
 
 # ─── État initial ───
 # Coins de départ de la table. Ils sont remplacés dès que les balises sont vues.
@@ -156,7 +67,7 @@ current_square_points = [init_loc_1, init_loc_2, init_loc_3, init_loc_4]
 # Dernière position connue du robot, sous la forme [[x, y]]
 current_center_corner = [[0, 0]]
 # ID de la balise du robot
-robot_id = 10
+robot_id = 3 # 10
 
 # Correspondance ID de balise de la table -> numéro de coin (1 à 4).
 # Ordre supposé : 1 bas-gauche, 2 haut-gauche, 3 haut-droit, 4 bas-droit
@@ -164,16 +75,6 @@ robot_id = 10
 table_ids = {21: 1, 23: 2, 22: 3, 20: 4}
 # Si True, un coin caché est remplacé par sa dernière position connue
 marker_location_hold = True
-
-# ─── Connexion Redis ───
-# Le client est créé à l'import, mais la connexion réelle n'a lieu qu'au premier appel (r.set).
-# Sans serveur sur localhost:6379, l'erreur apparaît au premier frame où le robot est vu.
-if reseau1:
-    redis_host = "localhost"
-    redis_port = 6379
-    redis_db = 0
-
-    redis_client = redis.StrictRedis(host=redis_host, port=redis_port, db=redis_db, decode_responses=True)
 
 
 # ─── Calculs géométriques ───
@@ -191,12 +92,12 @@ def camera_compensation(x_coordinate, y_coordinate):
     Modèle à reprendre (ancien commentaire « fonction à reprendre »).
     """
     # Hauteurs converties de mm en pixels
-    h_foam = variables_globales.hrobot / variables_globales.coef_red
-    h_camera = variables_globales.camera / variables_globales.coef_red
+    h_foam = calibration.robot.target_height_mm / coef_red
+    h_camera = calibration.camera.height_mm / coef_red
     # Point d'aplomb de la caméra dans le repère de l'image redressée.
     # Décalages mesurés (-40 mm en X, 200 mm + 570 mm en Y) par rapport aux bords de la piste.
-    x_camera = -40 / variables_globales.coef_red + variables_globales.max_width / 2 + variables_globales.border_size
-    y_camera = 200 / variables_globales.coef_red + 570 / variables_globales.coef_red + variables_globales.max_height + variables_globales.border_size_vert
+    x_camera = -40 / coef_red + calibration.track.width_px / 2 + calibration.margins.side_px
+    y_camera = 200 / coef_red + 570 / coef_red + max_height + calibration.margins.top_px
     print(f"xcam: {x_camera}")
     print(f"ycam: {y_camera}")
 
@@ -250,47 +151,52 @@ def get_alpha(alpha, x_vect, y_vect):
     return alpha
 
 
+def imshow(name: str, image: np.ndarray):
+    if cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) < 1:
+        cv2.namedWindow(name, WINDOW_FLAGS)
+
+    cv2.imshow(name, image)
+
+
 # ─── Boucle principale ───
 
 def main():
     """Lit la caméra en boucle, suit le robot et écrit sa position dans Redis.
 
     Quitte avec la touche q. Retourne center_corner, le centre du robot sous la forme [[x, y]].
-    ATTENTION : si le robot n'a jamais été vu, center_corner n'est pas défini et le return lève NameError.
     """
-    print(__file__)
-    current_time1 = time.time()  # instant de départ, utilisé seulement par un print commenté
+    redis_client = RedisClient(config.redis)
 
     # Dictionnaires et paramètres de détection
-    print(f"[INFO] detecting '{desired_aruco_dictionary1}' markers...")
-    this_aruco_dictionary1 = cv2.aruco.getPredefinedDictionary(ARUCO_DICT[desired_aruco_dictionary1])
-    this_aruco_parameters1 = cv2.aruco.DetectorParameters()
-    # Dictionnaire du robot : le même que celui de la table
-    this_aruco_dictionary2 = cv2.aruco.getPredefinedDictionary(ARUCO_DICT[desired_aruco_dictionary1])
-    this_aruco_parameters2 = cv2.aruco.DetectorParameters()
+    aruco_dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    aruco_parameters = cv2.aruco.DetectorParameters()
+    cv2.namedWindow("img_wrapped", WINDOW_FLAGS)
+    #cv2.namedWindow("frame", WINDOW_FLAGS)
 
-    # Dernière détection du robot, None tant qu'il n'a pas été vu
-    left_corner_foam = None
-    corner_id_foam = None
+    cv2.resizeWindow("img_wrapped", 1366, 768)
+    #cv2.resizeWindow("frame", 1366, 768)
 
     # Source vidéo : caméra d'index 1. Pour rejouer un enregistrement, utiliser cv2.VideoCapture(<chemin du fichier>).
     cap = cv2.VideoCapture(1)
     if not cap.isOpened():
-        print("Cannot open camera")
+        raise RuntimeError("Cannot open camera")
+
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+
+    corner_id_foam = None
 
     # Coins utilisés pour le redressement. Alias de current_square_points : les deux listes sont liées.
     square_points = current_square_points
+    start_time = time.time()
     while cap.isOpened():
         current_time = time.time()
-        # Demande la résolution 1920x1080 à chaque frame (effective seulement si la caméra la supporte)
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
         ret, frame = cap.read()
         if not ret:
             break
 
         # 1. Détection des balises de la table
-        markers, ids = get_markers(frame, this_aruco_dictionary1, this_aruco_parameters1)
+        markers, ids = get_markers(frame, aruco_dictionary, aruco_parameters)
 
         # Copie de la frame sans dessins, utilisée pour le redressement
         frame_clean = frame.copy()
@@ -330,12 +236,13 @@ def main():
             if square_found:
                 square_points = left_corners
 
-            img_wrapped = four_point_transform(frame_clean, np.array(square_points))
+            img_wrapped = four_point_transform(frame_clean, np.array(square_points), config.calibration)
 
             height, width, _ = img_wrapped.shape
-            marker_foam, ids_foam = get_markers(img_wrapped, this_aruco_dictionary2, this_aruco_parameters2)
+            marker_foam, ids_foam = get_markers(img_wrapped, aruco_dictionary, aruco_parameters)
 
             if ids_foam is not None and robot_id in ids_foam:
+                print("ça marche")
                 left_corner_foam, corner_id_foam = get_marker_coordinates(marker_foam, ids_foam, 0)
                 center_corner = get_marker_center_foam([marker_foam[ids_foam.index(robot_id)]])
 
@@ -374,13 +281,13 @@ def main():
                 print("Yvect=", y_vect)
 
                 # Angle du vecteur direction, en degrés
-                alpha = 0
-                alpha = int(get_alpha(alpha, x_vect, y_vect))
+                direction = 0
+                direction = int(get_alpha(direction, x_vect, y_vect))
                 print("centercorner ", center_corner)
 
             # ATTENTION : corner_id_foam n'est jamais remis à None. Une fois le robot vu, ce bloc
             # s'exécute aussi sur les frames suivantes, avec les dernières valeurs connues
-            # (center_corner, alpha, xa_cor, ...) : la position est alors figée, pas réellement suivie.
+            # (center_corner, direction, xa_cor, ...) : la position est alors figée, pas réellement suivie.
             if corner_id_foam is not None:
                 # Ces deux lignes ne changent rien : la valeur est recopiée sur elle-même
                 if marker_location_hold == True:
@@ -398,8 +305,8 @@ def main():
                 img_wrapped = cv2.line(img_wrapped, (0, 0), (xb_cor, yb_cor), (255, 0, 255), 2)
                 draw_numbers(img_wrapped, left_corner_foam, corner_id_foam)
                 # Affichage intermédiaire de l'image redressée
-                cv2.imshow('img_wrapped', img_wrapped)
-                cv2.imshow('frame_with_square', frame_with_square)
+                imshow('img_wrapped', img_wrapped)
+                imshow('frame_with_square', frame_with_square)
 
                 # Coordonnées du robot dans l'image redressée, en pixels, avant compensation
                 x_coordinate = center_corner[0][0]
@@ -410,10 +317,9 @@ def main():
                 x_coord_pixel = int(x_coordinate_comp)
                 y_coord_pixel = int(y_coordinate_comp)
 
-                # Passage au repère de la piste : on retire le décalage (287 px en X, 186 px en Y)
-                # entre le bord de l'image redressée et le coin haut-gauche de la piste, puis conversion en mm.
-                x_coord_mm = variables_globales.coef_red * (x_coord_pixel - 287)
-                y_coord_mm = variables_globales.coef_red * (y_coord_pixel - 186)
+                # Passage au repère de la piste : on retire l'origine (ORIGIN_X, ORIGIN_Y) en pixels, puis conversion en mm.
+                x_coord_mm = coef_red * (x_coord_pixel - ORIGIN_X)
+                y_coord_mm = coef_red * (y_coord_pixel - ORIGIN_Y)
 
                 # Croix verte sur le centre du robot, après compensation
                 img_wrapped = cv2.line(img_wrapped, (x_coordinate_comp, 0), (x_coordinate_comp, height), (0, 255, 0), 2)
@@ -423,9 +329,9 @@ def main():
                 img_wrapped = cv2.line(img_wrapped, (xa_cor, ya_cor), (xb_cor, yb_cor), (255, 0, 0), 2)
                 img_wrapped = cv2.line(img_wrapped, (100, 100), (100 + x_vect, 100 + y_vect), (255, 0, 255), 2)
 
-                # Axes de la piste depuis l'origine (287, 186) : Y de 186 à 333 px, X de 287 à 400 px
-                img_wrapped = cv2.line(img_wrapped, (287, 186), (287, 333), (255, 0, 0), 2)
-                img_wrapped = cv2.line(img_wrapped, (287, 186), (400, 186), (255, 0, 0), 2)
+                # Axes de la piste depuis l'origine : Y sur 147 px vers le bas, X jusqu'au bord de la piste
+                img_wrapped = cv2.line(img_wrapped, (ORIGIN_X, ORIGIN_Y), (ORIGIN_X, 333 + OFFSET_Y), (255, 0, 0), 2)
+                img_wrapped = cv2.line(img_wrapped, (ORIGIN_X, ORIGIN_Y), (400 + OFFSET_X, ORIGIN_Y), (255, 0, 0), 2)
 
                 # Affichage de debug avec un autre décalage (326, 217) que l'origine ci-dessus : à ignorer ou supprimer
                 print("Xrobot ", center_corner[0][0] - 326)
@@ -434,32 +340,22 @@ def main():
                 # Coordonnées (mm) et direction (degrés) affichées sur l'image
                 cv2.putText(img_wrapped, format(int(x_coord_mm)), (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
                 cv2.putText(img_wrapped, format(int(y_coord_mm)), (130, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-                cv2.putText(img_wrapped, format(alpha), (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
-                if reseau1:
-                    # Position du robot, puis cible fixe (800, 800) mm et direction 0
-                    redis_client.set('robot_x', x_coord_mm)
-                    redis_client.set('robot_y', y_coord_mm)
-                    redis_client.set('robot_direction', alpha)
+                cv2.putText(img_wrapped, format(direction), (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
 
-                    redis_client.set('target_x', 800)
-                    redis_client.set('target_y', 800)
-                    redis_client.set('target_direction', 0)
-                    # Cercle bleu à la cible. Conversion mm -> px avec 2.151, qui n'est pas coef_red (1800 / 800 = 2.25) : à harmoniser
-                    cv2.circle(img_wrapped, center=(287 + int((800 / 2.151)), 186 + int((800 / 2.151))), radius=5, color=(255, 0, 0), thickness=-1)
+                # Position du robot, puis cible fixe (800, 800) mm et direction 0
+                redis_client.send((x_coord_mm, y_coord_mm, direction), (800, 800, 0))
 
-                if reseau2:
-                    # Envoi TCP désactivé (tcp_send_position est commenté) : affichage seulement
-                    print("x_coordmm ", x_coord_mm)
-                    print("y_coordmm ", y_coord_mm)
-                    print("direction ", alpha)
+                # Cercle bleu à la cible. Conversion mm -> px avec 2.151, qui n'est pas coef_red (1800 / 800 = 2.25) : à harmoniser
+                cv2.circle(img_wrapped, center=(ORIGIN_X + int((800 / 2.151)), ORIGIN_Y + int((800 / 2.151))), radius=5, color=(255, 0, 0), thickness=-1)
+
                 # Noms des axes X, Y et de l'origine 0
-                cv2.putText(img_wrapped, 'X', (410, 153), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
-                cv2.putText(img_wrapped, 'Y', (153, 380), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
-                cv2.putText(img_wrapped, '0', (190, 180), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+                cv2.putText(img_wrapped, 'X', (410 + OFFSET_X, 153 + OFFSET_Y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+                cv2.putText(img_wrapped, 'Y', (153 + OFFSET_X, 380 + OFFSET_Y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+                cv2.putText(img_wrapped, '0', (190 + OFFSET_X, 180 + OFFSET_Y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
 
         # Affichage de l'image redressée et de la frame d'origine
-        cv2.imshow('img_wrapped', img_wrapped)
-        cv2.imshow('frame', frame)
+        imshow('img_wrapped', img_wrapped)
+        #cv2.imshow("frame", frame)
 
         # Quitte avec la touche q (waitKey attend 1 ms)
         if cv2.waitKey(1) == ord('q'):
@@ -473,7 +369,5 @@ def main():
 
 if __name__ == '__main__':
     # Bloc vide : la connexion TCP au démarrage est désactivée (tcp_connect() est commenté)
-    if reseau2:
-        pass
     # Centre du robot retourné par main(). Il n'est pas utilisé ensuite.
     foam_center = main()

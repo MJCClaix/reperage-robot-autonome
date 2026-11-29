@@ -1,0 +1,20 @@
+redis:
+  host: "localhost"
+  port: 6379
+  db: 1
+
+# Dimensions et calibration de la piste.
+# Longueurs « _px » : pixels de l'image redressée. Longueurs « _mm » : millimètres.
+calibration:
+  margins:
+    side_px: 500        # entre le bord de l'image et la piste (côtés gauche et droit)
+    top_px: 500         # au-dessus des balises du haut
+    bottom_px: 300      # sous les balises du bas
+  track:
+    width_px: 800           # largeur entre les balises du bas, dans l'image redressée
+    real_width_mm: 1800     # distance réelle correspondante (proportion pour coef_red)
+    real_height_mm: 800     # distance réelle entre les balises du bas et du haut (proportion pour max_height)
+  camera:
+    height_mm: 1000         # hauteur de la caméra au-dessus de la table
+  robot:
+    target_height_mm: 218   # hauteur de la cible ArUco posée sur le robot

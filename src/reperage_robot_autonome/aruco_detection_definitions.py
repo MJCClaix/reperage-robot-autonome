@@ -2,14 +2,14 @@
 """
 Fonctions de détection, de transformation et de dessin pour les balises ArUco.
 
-Les dimensions de l'image redressée (border_size, max_width, ...) sont lues dans
-variables_globales, qui doit être renseigné avant d'appeler four_point_transform.
+Les dimensions de l'image redressée sont lues dans la section calibration de configs.yml
+(passée à four_point_transform).
 """
 # %%
 import cv2
 import numpy as np
 import time
-import variables_globales
+from reperage_robot_autonome.config_manager import CalibrationConfig
 
 
 # ─── Coins et centres des balises ───
@@ -127,20 +127,28 @@ def order_points(pts):
     return rect
 
 
-def four_point_transform(image, pts):
+def four_point_transform(image, pts, calibration: CalibrationConfig):
     """Redresse l'image vue depuis les 4 points de pts (les balises de la table).
 
-    Le rectangle de destination est placé à border_size (horizontal) et
-    border_size_vert (vertical) du bord de l'image de sortie.
-    Taille de sortie : (max_width + 2 * border_size) x (max_height + border_size + border_size_vert).
+    Les dimensions viennent de la section calibration de configs.yml :
+    - margins.side_px : marge latérale (border_size) ;
+    - margins.top_px : marge au-dessus des balises du haut (border_size_vert) ;
+    - margins.bottom_px : marge sous les balises du bas (border_size_bottom) ;
+    - track.width_px : largeur entre les balises du bas (max_width) ;
+    - track.real_height_mm / track.real_width_mm : proportion qui donne max_height.
+    Taille de sortie : (max_width + 2 * side_px) x (max_height + top_px + bottom_px).
     """
+    margins = calibration.margins
+    track = calibration.track
+    max_width = track.width_px
+    max_height = int(track.width_px * track.real_height_mm / track.real_width_mm)
+
     rect = order_points(pts)
-    (tl, tr, br, bl) = rect
     dst = np.array([
-        [variables_globales.border_size, variables_globales.border_size_vert],
-        [variables_globales.max_width + variables_globales.border_size, variables_globales.border_size_vert],
-        [variables_globales.max_width + variables_globales.border_size, variables_globales.max_height + variables_globales.border_size_vert],
-        [variables_globales.border_size, variables_globales.max_height + variables_globales.border_size_vert]], dtype="float32")
+        [margins.side_px, margins.top_px],
+        [max_width + margins.side_px, margins.top_px],
+        [max_width + margins.side_px, max_height + margins.top_px],
+        [margins.side_px, max_height + margins.top_px]], dtype="float32")
     transform_matrix = cv2.getPerspectiveTransform(rect, dst)
-    warped = cv2.warpPerspective(image, transform_matrix, (variables_globales.max_width + 2 * variables_globales.border_size, variables_globales.max_height + variables_globales.border_size + variables_globales.border_size_vert))
+    warped = cv2.warpPerspective(image, transform_matrix, (max_width + 2 * margins.side_px, max_height + margins.top_px + margins.bottom_px))
     return warped

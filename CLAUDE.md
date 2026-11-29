@@ -22,18 +22,19 @@ Le programme tient entièrement dans `main()` de `aruco_detection.py`, qui trait
 2. **Redressement de perspective** : `four_point_transform` (dans `aruco_detection_definitions.py`) projette le quadrilatère des 4 balises sur un rectangle. Ses dimensions viennent de `variables_globales`.
 3. **Détection du robot** (ID 10) dans l'image redressée. Position = centre du marqueur. Orientation = vecteur allant du milieu du bord gauche (coins 0–3) vers le milieu du bord droit (coins 1–2), converti en degrés par `get_alpha`.
 4. **Compensation de parallaxe** `camera_compensation` : le marqueur est posé en hauteur (`hrobot`), donc sa projection est décalée par rapport au sol. La correction utilise des triangles semblables avec la hauteur de la caméra (`camera`).
-5. **Conversion pixels → mm** : `coef_red` (1800/800 mm par pixel), puis décalage en dur de l'origine (287, 186 px) pour placer l'origine dans le coin haut-gauche de la piste.
+5. **Conversion pixels → mm** : `coef_red` (1800/800 mm par pixel), puis soustraction de l'origine `ORIGIN_X, ORIGIN_Y` (calculée à partir de (287, 186) px et des marges, voir `aruco_detection.py`) pour placer l'origine dans le coin haut-gauche de la piste.
 6. **Sortie** : écriture dans Redis (`robot_x`, `robot_y`, `robot_direction`, et `target_x/y/direction` fixés à 800/800/0).
 
 Modules :
 - `aruco_detection.py` : script principal. Il définit au niveau module les paramètres de calibration et les connexions, puis contient `main()`, `camera_compensation` et `get_alpha`.
 - `aruco_detection_definitions.py` : primitives OpenCV (lecture des coins, centre, dessin, transformation de perspective). Importé avec `from ... import *`.
-- `variables_globales.py` : état partagé. `aruco_detection.py` y écrit les paramètres au chargement du module, et `aruco_detection_definitions.py` les lit à l'appel des fonctions.
+- `configs/configs.yml` (modèles dans `config_manager.py`) : configuration du projet, dont la section `calibration` (marges, largeur de la piste, distances réelles, hauteurs caméra et robot). C'est la source des valeurs à modifier.
+- `variables_globales.py` : état partagé. `aruco_detection.py` y copie les valeurs de `calibration` au chargement du module, et `aruco_detection_definitions.py` les lit à l'appel des fonctions.
 
 ## Pièges
 
 - **Imports plats** : les modules s'importent entre eux par leur nom simple (`import variables_globales`, `from aruco_detection_definitions import *`). Ils ne fonctionnent que si le dossier `src/reperage_robot_autonome/` est dans `sys.path`, donc lancer le fichier directement. Un `from reperage_robot_autonome import ...` échouera.
-- **Calibration figée** : les constantes (800/1800, 287/186, `camera=1010`, `hrobot=60`, marges 400/300) correspondent à une installation précise (piste 3000x2000 mm, caméra à une hauteur donnée). Ne pas modifier ces constantes sans recalibrer en mesurant ; les positions des balises sont dans `Dimensions piste et accessoires.txt`. Le commentaire sur `hrobot` (ancien robot à 350 mm) a été retiré : seule la valeur 60 est dans le code.
+- **Calibration figée** : les valeurs de la section `calibration` de `configs/configs.yml` correspondent à une installation précise (piste 3000x2000 mm, caméra à une hauteur donnée). Ne pas les modifier sans recalibrer en mesurant ; les positions des balises sont dans `Dimensions piste et accessoires.txt`. L'origine `(287, 186)` et les marges de référence `400 / 300` restent en dur dans `aruco_detection.py` (`ORIGIN_X`, `ORIGIN_Y`).
 - **Bugs connus** (documentés dans les docstrings) : `get_alpha` renvoie 0 pour un vecteur horizontal vers la gauche (au lieu de 180) ; `center_corner` n'existe pas si le robot n'a jamais été vu ; une fois vu, le robot n'est plus réellement suivi (valeurs figées).
 - **Documentation obsolète** : le `README.md` mentionne `Aruco_detection_V2` et `braccio_control_python.py`, qui n'existent pas dans le dépôt. Il décrit un bras Braccio, alors que le code actuel ne contrôle pas de bras.
 - **Code de mise au point** : beaucoup de `print` de debug et de `cv2.imshow`, et les appels réseau sont désactivés ou commentés. Les commentaires et docstrings sont en français, à conserver.
