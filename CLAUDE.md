@@ -21,8 +21,8 @@ Le programme tient entièrement dans `main()` de `aruco_detection.py`, qui trait
 1. **Détection des balises de table** (dictionnaire `DICT_4X4_50`) : IDs 20 à 23, mappées sur les coins 1 à 4 via `table_ids` (21→1, 23→2, 22→3, 20→4). Les coins sont mémorisés dans `current_square_points` : si une balise est cachée, la dernière position connue est gardée (`marker_location_hold`).
 2. **Redressement de perspective** : `four_point_transform` (dans `aruco_detection_definitions.py`) projette le quadrilatère des 4 balises sur un rectangle. Ses dimensions viennent de `variables_globales`.
 3. **Détection du robot** (ID 10) dans l'image redressée. Position = centre du marqueur. Orientation = vecteur allant du milieu du bord gauche (coins 0–3) vers le milieu du bord droit (coins 1–2), converti en degrés par `get_alpha`.
-4. **Compensation de parallaxe** `camera_compensation` : le marqueur est posé en hauteur (`hrobot`), donc sa projection est décalée par rapport au sol. La correction utilise des triangles semblables avec la hauteur de la caméra (`camera`).
-5. **Conversion pixels → mm** : `coef_red` (1800/800 mm par pixel), puis soustraction de l'origine `ORIGIN_X, ORIGIN_Y` (calculée à partir de (287, 186) px et des marges, voir `aruco_detection.py`) pour placer l'origine dans le coin haut-gauche de la piste.
+4. **Compensation de parallaxe** `camera_compensation` : le marqueur est posé en hauteur (`target_height_mm`), donc sa projection est décalée par rapport au sol. La correction utilise des triangles semblables avec la hauteur de la caméra (`camera`).
+5. **Conversion pixels → mm** : `mm_per_px` (1800/800 mm par pixel), puis soustraction de l'origine `ORIGIN_X, ORIGIN_Y` (calculée à partir de (287, 186) px et des marges, voir `aruco_detection.py`) pour placer l'origine dans le coin haut-gauche de la piste.
 6. **Sortie** : écriture dans Redis (`robot_x`, `robot_y`, `robot_direction`, et `target_x/y/direction` fixés à 800/800/0).
 
 Modules :
