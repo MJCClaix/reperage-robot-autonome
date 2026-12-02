@@ -1,15 +1,68 @@
-# Python-controlled-Braccio-robot-arm
-Video which shows the results of the code:
-https://www.youtube.com/watch?v=SUgCcF-lWCI&ab_channel=NatanNaert
+# Repérage du robot autonome
 
-1. Upload the Arduino code on the Arduino board.
-2. Unplug the Arduino board and close the Arduino IDE.
-3. Place both Python files in the same folder.
-4. Adapt the COM port in the 'braccio_control_python.py' file to match the COM port of your Arduino.
-5. Install the required packages.
-6. Run 'Aruco_detection_V2' to run the robot arm with the 4 Aruco Markers. (see video)
-7. Use the different definitions to control the arm.
+Suivi d'un robot sur une piste de 3000 × 2000 mm à l'aide de balises ArUco. Une caméra
+fixe au-dessus de la table repère 4 balises de coin (IDs 20 à 23) et une balise posée sur le
+robot (ID 10). L'image est redressée pour obtenir une vue de dessus de la piste, puis la position
+(mm) et l'orientation (degrés) du robot sont écrites dans Redis.
 
-Note1: that the code could not work on your arm due to the different ways to assemble the arm! The code is written for the arm I use.
+## Prérequis
 
-Note2: Some definitions are copied from Git. I am thus NOT the only author of the code. 
+- Python 3.14 et [uv](https://docs.astral.sh/uv/).
+- Une caméra accessible par OpenCV (index défini dans `configs/configs.yml`).
+- Un serveur Redis accessible (par défaut `localhost:6379`, base 1).
+- Les 4 balises de table et la balise du robot imprimées avec le dictionnaire `DICT_4X4_50`.
+
+## Installation
+
+```bash
+uv sync
+```
+
+## Lancement
+
+Depuis la racine du projet :
+
+```bash
+uv run python src/reperage_robot_autonome/aruco_detection.py
+```
+
+Une fenêtre affiche l'image redressée. Quitter avec la touche `q`.
+
+## Sorties Redis
+
+| Clé | Contenu |
+|-----|---------|
+| `robot_x`, `robot_y` | position du robot en mm, origine au coin haut-gauche de la piste |
+| `robot_direction` | orientation du robot en degrés (0 à 360) |
+| `target_x`, `target_y` | position de la cible en mm (800, 800) |
+| `target_direction` | direction de la cible (0) |
+
+Les valeurs du robot ne sont écrites que lorsque la balise du robot est vue.
+
+## Configuration
+
+Les paramètres sont dans le dossier `configs/` :
+
+- `configs.yml` : connexion Redis et caméra (index, résolution).
+- `calibration.yml` : dimensions de la piste, marges, hauteurs de la caméra et de la cible, origine et décalage de la caméra.
+- `constants.yml` : identifiants des balises, coins initiaux de la table, direction de la cible et paramètres d'affichage.
+
+La calibration correspond à une installation précise. Pour une autre installation, il faut
+recalibrer en mesurant les distances réelles (voir `Dimensions piste et accessoires.txt`).
+
+## Structure
+
+```
+configs/                       fichiers de configuration (YAML)
+src/reperage_robot_autonome/
+    aruco_detection.py         programme principal (boucle caméra, calcul de position)
+    aruco_detection_definitions.py   primitives OpenCV (coins, dessin, perspective)
+    config_manager.py          modèles de configuration (pydantic)
+    network.py                 envoi des positions vers Redis
+    paths.py                   chemin du dossier configs/
+```
+
+## Mode debug
+
+`DEBUG = True` en haut de `aruco_detection.py` affiche les valeurs intermédiaires dans la console.
+Passer à `False` pour les désactiver.

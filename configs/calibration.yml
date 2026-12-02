@@ -1,0 +1,33 @@
+# Dimensions et positions de la piste (mm et pixels).
+# Longueurs « _px » : pixels de l'image redressée. Longueurs « _mm » : millimètres.
+
+calibration:
+  margins:
+    side_px: 500        # entre le bord de l'image et la piste (côtés gauche et droit)
+    top_px: 500         # au-dessus des balises du haut
+    bottom_px: 300      # sous les balises du bas
+  track:
+    width_px: 800           # largeur entre les balises du bas, dans l'image redressée
+    real_width_mm: 1800     # distance réelle correspondante (proportion pour mm_per_px)
+    real_height_mm: 800     # distance réelle entre les balises du bas et du haut (proportion pour max_height)
+  camera:
+    height_mm: 1000         # hauteur de la caméra au-dessus de la table
+  robot:
+    target_height_mm: 218   # hauteur de la cible ArUco posée sur le robot
+
+  # Origine de la piste dans l'image redressée, pour les marges de référence ci-dessous
+  origin_px:
+    x: 287
+    y: 186
+  # Marges de référence pour lesquelles origin_px a été mesuré
+  reference_margins_px:
+    x: 400
+    y: 300
+  # Point d'aplomb de la caméra, par rapport aux bords de la piste
+  camera_offset_mm:
+    x: -40
+    y_parts: [200, 570]     # ajoutés l'un à l'autre pour donner le décalage en Y
+  # Position de la cible en mm dans le repère de la piste
+  target_position_mm:
+    x: 800
+    y: 800

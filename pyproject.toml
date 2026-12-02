@@ -12,6 +12,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
     "redis>=8.2.0",
+    "screeninfo>=0.8.1",
 ]
 
 [project.scripts]

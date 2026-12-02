@@ -1,85 +1,77 @@
-# -*- coding: utf-8 -*-
 """
 Fonctions de détection, de transformation et de dessin pour les balises ArUco.
 
-Les dimensions de l'image redressée sont lues dans la section calibration de configs.yml
+Les dimensions de l'image redressée sont lues dans la section calibration de calibration.yml
 (passée à four_point_transform).
 """
-# %%
 import cv2
 import numpy as np
-import time
+from collections.abc import Sequence
+from pydantic import ConfigDict
+from pydantic.dataclasses import dataclass
 from reperage_robot_autonome.config_manager import CalibrationConfig
+
+
+@dataclass(config=ConfigDict(arbitrary_types_allowed=True))
+class ArucoMarker:
+    """Balise ArUco détectée : son identifiant et ses coins.
+
+    bbox : coins renvoyés par cv2.aruco, de forme (1, 4, 2).
+    """
+    id: int
+    bbox: np.ndarray
 
 
 # ─── Coins et centres des balises ───
 
-def get_marker_coordinates(markers, ids, point=0):
+def get_marker_coordinates(markers: list[ArucoMarker], point: int = 0) -> list[list[int]]:
     """Renvoie les coordonnées entières (x, y) d'un coin de chaque balise.
 
     Paramètres :
-        markers : coins renvoyés par cv2.aruco, un tableau (1, 4, 2) par balise.
-        ids : identifiants des balises, renvoyés tels quels (non utilisés).
+        markers : balises détectées.
         point : index du coin (0 à 3), dans l'ordre donné par OpenCV.
 
-    Retour : (liste de [x, y], ids).
+    Retour : liste de [x, y], un par balise.
     """
-    marker_array = []
-    for marker in markers:
-        marker_array.append([int(marker[0][point][0]), int(marker[0][point][1])])
-
-    return marker_array, ids
+    return [[int(marker.bbox[0][point][0]), int(marker.bbox[0][point][1])] for marker in markers]
 
 
-def get_marker_center_foam(marker):
-    """Renvoie le centre d'une balise, moyenne de ses 4 coins.
+def get_marker_center_foam(marker: ArucoMarker) -> tuple[int, int]:
+    """Renvoie le centre d'une balise, moyenne de ses 4 coins, en entiers.
 
     « foam » désigne la cible posée sur le robot.
-
-    Paramètre : marker, liste contenant une seule balise.
-    Retour : [[x, y]] en entiers, ou [[0, 0]] si la liste est vide.
     """
-    left_top, ids = get_marker_coordinates(marker, 1, point=0)
-    right_top, ids = get_marker_coordinates(marker, 1, point=1)
-    left_bot, ids = get_marker_coordinates(marker, 1, point=2)
-    right_bot, ids = get_marker_coordinates(marker, 1, point=3)
-    if bool(left_top):
-        center_x = (left_top[0][0] + right_top[0][0] + left_bot[0][0] + right_bot[0][0]) * 0.25
-        center_y = (left_top[0][1] + right_top[0][1] + left_bot[0][1] + right_bot[0][1]) * 0.25
-        marker_center = [[int(center_x), int(center_y)]]
-    else:
-        marker_center = [[0, 0]]
-    return marker_center
+    center_x, center_y = marker.bbox[0].mean(axis=0)
+    return int(center_x), int(center_y)
 
 
 # ─── Dessin ───
 
-def draw_corners(img, corners):
-    """Dessine un disque vert de rayon 10 px sur chaque point de corners."""
+def draw_corners(img: np.ndarray, corners: list[list[int]]) -> None:
+    """Dessine un disque vert de rayon 10 px sur chaque point de corners (debug)."""
     for corner in corners:
         cv2.circle(img, (corner[0], corner[1]), 10, (0, 255, 0), thickness=-1)
 
 
-def draw_numbers(img, corners, ids):
-    """Écrit l'identifiant ids[i] à côté du point corners[i]."""
+def draw_numbers(img: np.ndarray, corners: list[list[int]], ids: Sequence[int]) -> None:
+    """Écrit l'identifiant ids[i] à côté du point corners[i] (debug)."""
     number = 0
     font = cv2.FONT_HERSHEY_SIMPLEX
     thickness = 4
     for corner in corners:
         cv2.putText(img, str(ids[number]), (corner[0] + 10, corner[1] + 10), font, 2, (0, 0, 0), thickness)
-        number = number + 1
+        number += 1
 
 
-def show_spec(img, corners):
-    """Affiche en haut à gauche le nombre de balises trouvées."""
+def show_spec(img: np.ndarray, corners: list[list[int]]) -> None:
+    """Affiche en haut à gauche le nombre de balises trouvées (debug)."""
     font = cv2.FONT_HERSHEY_SIMPLEX
     thickness = 1
-    amount_of_corners = len(corners)
-    spec_string = str(amount_of_corners) + " markers found."
+    spec_string = f"{len(corners)} markers found."
     cv2.putText(img, spec_string, (15, 15), font, 0.5, (0, 0, 250), thickness)
 
 
-def draw_field(img, corners, ids):
+def draw_field(img: np.ndarray, corners: list[list[int]], ids: Sequence[int]) -> tuple[np.ndarray, bool]:
     """Colore en semi-transparent le quadrilatère formé par les balises 1 à 4.
 
     Ne fait rien si on n'a pas exactement 4 coins. Lève ValueError si l'un des
@@ -108,7 +100,7 @@ def draw_field(img, corners, ids):
 
 # ─── Transformation de perspective ───
 
-def order_points(pts):
+def order_points(pts: np.ndarray) -> np.ndarray:
     """Ordonne 4 points en haut-gauche, haut-droit, bas-droit, bas-gauche.
 
     Repère image (y vers le bas) : haut-gauche a la somme x + y minimale,
@@ -127,15 +119,15 @@ def order_points(pts):
     return rect
 
 
-def four_point_transform(image, pts, calibration: CalibrationConfig):
+def four_point_transform(image: np.ndarray, pts: np.ndarray, calibration: CalibrationConfig) -> np.ndarray:
     """Redresse l'image vue depuis les 4 points de pts (les balises de la table).
 
-    Les dimensions viennent de la section calibration de configs.yml :
-    - margins.side_px : marge latérale (border_size) ;
-    - margins.top_px : marge au-dessus des balises du haut (border_size_vert) ;
-    - margins.bottom_px : marge sous les balises du bas (border_size_bottom) ;
-    - track.width_px : largeur entre les balises du bas (max_width) ;
-    - track.real_height_mm / track.real_width_mm : proportion qui donne max_height.
+    Les dimensions viennent de la section calibration de calibration.yml :
+    - margins.side_px : marge latérale, à gauche et à droite de la piste ;
+    - margins.top_px : marge au-dessus des balises du haut ;
+    - margins.bottom_px : marge sous les balises du bas ;
+    - track.width_px : largeur entre les balises du bas ;
+    - track.real_height_mm / track.real_width_mm : proportion qui donne la hauteur de la piste.
     Taille de sortie : (max_width + 2 * side_px) x (max_height + top_px + bottom_px).
     """
     margins = calibration.margins
