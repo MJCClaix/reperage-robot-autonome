@@ -14,39 +14,41 @@ Guide pour Claude Code (claude.ai/code) dans ce dépôt.
 
 - Caméra : index et résolution demandée dans `configs/configs.yml` (section `camera`, index 1, 1920x1080). Sans caméra, le programme lève `RuntimeError("Cannot open camera")`.
 - Écran : la fenêtre `img_wrapped` prend la taille de l'écran principal, lue avec `screeninfo` (`get_monitors()`, premier écran marqué principal, sinon le premier). Sous WSL sans affichage, `get_monitors()` peut échouer.
-- Redis : host, port et db dans `configs/configs.yml` (section `redis`, par défaut `localhost:6379`, db 1). `RedisClient.send` appelle `set` à chaque frame où le robot est vu. Sans serveur Redis, le programme plante à ce moment-là.
+- Redis : host, port et db dans `configs/configs.yml` (section `redis`, par défaut `localhost:6379`, db 1). `RedisClient.send` envoie les clés dans un pipeline transactionnel à chaque frame où le robot est vu. Sans serveur Redis, le programme plante à ce moment-là.
 - Aucune connexion TCP : le code TCP d'origine a été retiré.
 
 ## Architecture
 
 `main()` dans `aruco_detection.py` traite chaque frame ainsi :
 
-1. **Balises de table** (dictionnaire `DICT_4X4_50`) : IDs 20 à 23, mappés sur les coins 1 à 4 via `table_ids` (21→1, 23→2, 22→3, 20→4, dans `constants.yml`). Les coins sont dans `table_corners`, initialisés depuis `initial_table_corners` et mis à jour à chaque frame : si une balise est cachée, sa dernière position reste.
+1. **Balises de table** (dictionnaire `DICT_4X4_50`) : IDs 20 à 23, mappés sur les coins 1 à 4 via `table_ids` (21→1, 23→2, 22→3, 20→4, dans `constants.yml`). Elles sont détectées **une seule fois**, sur la première image (`find_table_square`), car elles ne bougent pas. Le programme s'arrête avec une `RuntimeError` listant les IDs manquants si l'une n'est pas visible sur cette image.
 2. **Redressement de perspective** : `four_point_transform` (dans `aruco_detection_definitions.py`) projette le quadrilatère des 4 balises sur un rectangle. Ses dimensions viennent de la section `calibration` de `calibration.yml`.
-3. **Détection du robot** (ID `robot_id`, 10 dans `constants.yml`) dans l'image redressée. Position = centre du marqueur (`get_marker_center_foam`). Orientation = vecteur du milieu du bord gauche (coins 0–3) vers le milieu du bord droit (coins 1–2), converti en degrés par `get_alpha`.
+3. **Détection du robot** (ID `robot_id`, 10 dans `constants.yml`) dans l'image redressée. Position = centre du marqueur (`get_marker_center_foam`). Orientation = vecteur du milieu du bord gauche (coins 0–3) vers le milieu du bord droit (coins 1–2), converti en degrés par `get_direction` (None si le vecteur est nul). Aucun arrondi n'est fait avant le calcul de l'angle.
 4. **Compensation de parallaxe** `camera_compensation` : la cible est posée en hauteur (`robot.target_height_mm`), donc sa projection est décalée par rapport au sol. La correction utilise des triangles semblables avec la hauteur de la caméra (`camera.height_mm`) et le point d'aplomb `camera_offset_mm`.
 5. **Conversion pixels → mm** : `mm_per_px` = `real_width_mm / width_px` (1800/800 = 2.25 mm/px), puis soustraction de l'origine `ORIGIN_X, ORIGIN_Y`. L'origine vient de `origin_px`, décalée par rapport à `reference_margins_px` quand les marges changent.
-6. **Sortie** : `redis_client.send` écrit `robot_x`, `robot_y`, `robot_direction`, et `target_x`, `target_y`, `target_direction` (cible = `target_position_mm`, direction = `target_direction`). Envoi seulement quand le robot est vu.
+6. **Sortie** : `redis_client.send` écrit `robot_x`, `robot_y`, `robot_direction`, et `target_x`, `target_y`, `target_direction` (cible = `target_position_mm`, direction = `target_direction`), dans un seul pipeline. Si la direction est None, la clé `robot_direction` est supprimée. Envoi seulement quand le robot est vu.
 
 Modules (`src/reperage_robot_autonome/`) :
-- `aruco_detection.py` : script principal. Contient les constantes `DEBUG` et `WINDOW_FLAGS`, la dataclass `Geometry`, `build_geometry`, `get_markers`, `camera_compensation`, `get_alpha`, `imshow` et `main()`. `main()` charge la configuration et calcule la géométrie : aucun calcul ni objet Pydantic n'est créé au niveau module.
+- `aruco_detection.py` : script principal. Contient les constantes `DEBUG` et `WINDOW_FLAGS`, la dataclass `Geometry`, `build_geometry`, `get_markers`, `find_table_square`, `camera_compensation`, `get_direction`, `imshow` et `main()`. `main()` charge la configuration et calcule la géométrie : aucun calcul ni objet Pydantic n'est créé au niveau module.
 - `aruco_detection_definitions.py` : dataclass Pydantic `ArucoMarker` (`id`, `bbox`) et primitives OpenCV (coins, centre, dessin, quadrilatère, transformation de perspective). Importé avec `from ... import *`.
 - `config_manager.py` : modèles pydantic et `Config.load(config_dir)`, qui lit les trois fichiers YAML.
 - `paths.py` : `get_config_dir()`, le dossier `configs/` à la racine du dépôt.
-- `network.py` : `RedisClient`, wrapper de `redis` (`send`, `close`). `close()` n'est pas encore appelé, c'est voulu.
+- `network.py` : `RedisClient`, wrapper de `redis` (`send` en pipeline, `close`). `close()` n'est pas encore appelé, c'est voulu.
 - `__init__.py` : template, à ignorer.
 
 Configuration (`configs/`) :
 - `configs.yml` : Redis et caméra (index, résolution).
 - `calibration.yml` : dimensions et positions de la piste, en mm et en pixels. C'est la source des valeurs à modifier pour la calibration.
-- `constants.yml` : identifiants de balises, coins initiaux, direction de la cible, facteur d'affichage, longueur de l'axe.
+- `constants.yml` : identifiants de balises, direction de la cible, facteur d'affichage, longueur de l'axe.
 
 ## Pièges
 
 - **Imports plats** : les modules s'importent entre eux par leur nom simple (`from aruco_detection_definitions import *`). Ça ne marche que si `src/reperage_robot_autonome/` est dans `sys.path`, donc lancer le fichier directement. Un `from reperage_robot_autonome import ...` pour ces modules échouera. C'est à réorganiser plus tard.
 - **Calibration figée** : les valeurs de `calibration.yml` correspondent à une installation précise (piste 3000x2000 mm, caméra à 1000 mm). Ne pas les modifier sans recalibrer en mesurant. Les positions des balises sont dans `Dimensions piste et accessoires.txt`.
 - **Deux échelles différentes** : `mm_per_px` (2.25) sert aux coordonnées envoyées à Redis. `target_draw_scale` (2.151) sert seulement à placer le cercle cible à l'écran. Ce sont deux valeurs différentes, à harmoniser.
-- **Valeur figée côté Redis** : quand le robot n'est pas vu, rien n'est envoyé, mais les clés gardent leur dernière valeur. Un contrôleur qui lit Redis voit donc la dernière position connue.
+- **Valeur figée côté Redis** : quand le robot n'est pas vu, rien n'est envoyé, mais les clés gardent leur dernière valeur. Un contrôleur qui lit Redis voit donc la dernière position connue. Une direction absente (vecteur nul) n'a pas de valeur : la clé `robot_direction` est supprimée, il ne faut pas la lire comme un angle.
+- **Pas d'arrondi** : positions et angles sont des flottants jusqu'à l'envoi à Redis. Les entiers ne servent qu'à l'affichage (cv2 attend des pixels entiers).
+- **Typage** : `mypy` passe sur `aruco_detection.py`, `network.py`, `config_manager.py` et `paths.py` quand le dossier `src/reperage_robot_autonome` est dans `MYPYPATH` (à cause des imports plats). Pas de mypy configuré dans le dépôt.
 - **Décalage de debug** : `(326, 217)` dans l'affichage de debug n'a rien à voir avec l'origine.
 - **Prints et dessins de debug** : `DEBUG = True` en haut de `aruco_detection.py` active les prints. Les dessins de debug (vecteurs, repères, `frame_with_square`) sont toujours faits. Les commentaires et docstrings sont en français, à conserver.
 - **Annotations** : toutes les fonctions de `aruco_detection.py` et `aruco_detection_definitions.py` sont annotées. `network.py` ne l'est pas entièrement (`close` sans `-> None`), et `send` est typé `int` alors qu'on passe des floats.

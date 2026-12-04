@@ -24,46 +24,44 @@ class ArucoMarker:
 
 # ─── Coins et centres des balises ───
 
-def get_marker_coordinates(markers: list[ArucoMarker], point: int = 0) -> list[list[int]]:
-    """Renvoie les coordonnées entières (x, y) d'un coin de chaque balise.
+def get_marker_coordinates(markers: list[ArucoMarker], point: int = 0) -> list[tuple[float, float]]:
+    """Renvoie les coordonnées (x, y) en pixels d'un coin de chaque balise, sans arrondi.
 
     Paramètres :
         markers : balises détectées.
         point : index du coin (0 à 3), dans l'ordre donné par OpenCV.
 
-    Retour : liste de [x, y], un par balise.
+    Retour : liste de (x, y), un par balise.
     """
-    return [[int(marker.bbox[0][point][0]), int(marker.bbox[0][point][1])] for marker in markers]
+    return [(float(marker.bbox[0][point][0]), float(marker.bbox[0][point][1])) for marker in markers]
 
 
-def get_marker_center_foam(marker: ArucoMarker) -> tuple[int, int]:
-    """Renvoie le centre d'une balise, moyenne de ses 4 coins, en entiers.
+def get_marker_center_foam(marker: ArucoMarker) -> tuple[float, float]:
+    """Renvoie le centre d'une balise : moyenne de ses 4 coins, sans arrondi.
 
     « foam » désigne la cible posée sur le robot.
     """
-    center_x, center_y = marker.bbox[0].mean(axis=0)
-    return int(center_x), int(center_y)
+    center_x, center_y = marker.bbox[0].mean(axis=0).tolist()
+    return center_x, center_y
 
 
-# ─── Dessin ───
+# ─── Dessin (affichage uniquement : cv2 attend des entiers en pixels) ───
 
-def draw_corners(img: np.ndarray, corners: list[list[int]]) -> None:
+def draw_corners(img: np.ndarray, corners: Sequence[tuple[float, float]]) -> None:
     """Dessine un disque vert de rayon 10 px sur chaque point de corners (debug)."""
-    for corner in corners:
-        cv2.circle(img, (corner[0], corner[1]), 10, (0, 255, 0), thickness=-1)
+    for x, y in corners:
+        cv2.circle(img, (int(x), int(y)), 10, (0, 255, 0), thickness=-1)
 
 
-def draw_numbers(img: np.ndarray, corners: list[list[int]], ids: Sequence[int]) -> None:
+def draw_numbers(img: np.ndarray, corners: Sequence[tuple[float, float]], ids: Sequence[int]) -> None:
     """Écrit l'identifiant ids[i] à côté du point corners[i] (debug)."""
-    number = 0
     font = cv2.FONT_HERSHEY_SIMPLEX
     thickness = 4
-    for corner in corners:
-        cv2.putText(img, str(ids[number]), (corner[0] + 10, corner[1] + 10), font, 2, (0, 0, 0), thickness)
-        number += 1
+    for corner, marker_id in zip(corners, ids):
+        cv2.putText(img, str(marker_id), (int(corner[0]) + 10, int(corner[1]) + 10), font, 2, (0, 0, 0), thickness)
 
 
-def show_spec(img: np.ndarray, corners: list[list[int]]) -> None:
+def show_spec(img: np.ndarray, corners: Sequence[tuple[float, float]]) -> None:
     """Affiche en haut à gauche le nombre de balises trouvées (debug)."""
     font = cv2.FONT_HERSHEY_SIMPLEX
     thickness = 1
@@ -71,7 +69,7 @@ def show_spec(img: np.ndarray, corners: list[list[int]]) -> None:
     cv2.putText(img, spec_string, (15, 15), font, 0.5, (0, 0, 250), thickness)
 
 
-def draw_field(img: np.ndarray, corners: list[list[int]], ids: Sequence[int]) -> tuple[np.ndarray, bool]:
+def draw_field(img: np.ndarray, corners: Sequence[tuple[float, float]], ids: Sequence[int]) -> tuple[np.ndarray, bool]:
     """Colore en semi-transparent le quadrilatère formé par les balises 1 à 4.
 
     Ne fait rien si on n'a pas exactement 4 coins. Lève ValueError si l'un des
@@ -81,12 +79,13 @@ def draw_field(img: np.ndarray, corners: list[list[int]], ids: Sequence[int]) ->
     """
     if len(corners) == 4:
         # Range les coins dans l'ordre des identifiants 1, 2, 3, 4
-        markers_sorted = [0, 0, 0, 0]
+        markers_sorted: list[tuple[float, float]] = [(0.0, 0.0)] * 4
         for sorted_corner_id in [1, 2, 3, 4]:
             index = ids.index(sorted_corner_id)
             markers_sorted[sorted_corner_id - 1] = corners[index]
 
-        contours = np.array(markers_sorted)
+        # fillPoly attend des entiers : arrondi uniquement pour l'affichage
+        contours = np.array(markers_sorted, dtype=np.int32)
         overlay = img.copy()
         cv2.fillPoly(overlay, pts=[contours], color=(255, 215, 0))
         alpha = 0.4  # opacité du remplissage

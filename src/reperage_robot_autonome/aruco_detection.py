@@ -1,11 +1,11 @@
 """
 Suivi du robot sur la piste à partir de balises ArUco.
 
-Pour chaque image de la caméra, le programme :
-  1. repère les 4 balises fixes de la table (IDs 20 à 23) ;
-  2. redresse l'image pour obtenir une vue de dessus de la piste ;
-  3. repère le robot (balise robot_id, voir constants.yml) et calcule sa position (mm) et son orientation (degrés) ;
-  4. écrit ces valeurs dans Redis.
+Au démarrage, le programme repère une seule fois les 4 balises fixes de la table (IDs 20 à 23),
+sur la première image. Ensuite, pour chaque image de la caméra, il :
+  1. redresse l'image pour obtenir une vue de dessus de la piste ;
+  2. repère le robot (balise robot_id, voir constants.yml) et calcule sa position (mm) et son orientation (degrés) ;
+  3. écrit ces valeurs dans Redis.
 
 Repère de la piste (après redressement) : origine au coin haut-gauche de la piste,
 X vers la droite, Y vers le bas. Les coordonnées sont en mm.
@@ -93,9 +93,25 @@ def get_markers(img: np.ndarray, detector: cv2.aruco.ArucoDetector) -> list[Aruc
     return [ArucoMarker(id=int(marker_id), bbox=bbox) for bbox, marker_id in zip(bboxes, ids.ravel())]
 
 
+def find_table_square(frame: np.ndarray, detector: cv2.aruco.ArucoDetector, table_ids: dict[int, int]) -> list[tuple[float, float]]:
+    """Repère les coins de la table sur une image et renvoie les 4 coins, dans l'ordre des coins 1 à 4.
+
+    Lève RuntimeError si une des balises de table n'est pas visible sur cette image.
+    """
+    markers = get_markers(frame, detector)
+    table_corners: dict[int, tuple[float, float]] = {}
+    for marker, corner in zip(markers, get_marker_coordinates(markers, 0)):
+        if marker.id in table_ids:
+            table_corners[table_ids[marker.id]] = corner
+    missing_ids = [marker_id for marker_id, coin in table_ids.items() if coin not in table_corners]
+    if missing_ids:
+        raise RuntimeError(f"Balises de table non vues sur la première image : IDs {sorted(missing_ids)}")
+    return [table_corners[coin] for coin in (1, 2, 3, 4)]
+
+
 # ─── Calculs géométriques ───
 
-def camera_compensation(x_coordinate: float, y_coordinate: float, geometry: Geometry) -> tuple[int, int]:
+def camera_compensation(x_coordinate: float, y_coordinate: float, geometry: Geometry) -> tuple[float, float]:
     """Corrige la position d'un point de l'image redressée pour la hauteur de la cible.
 
     La cible est posée à target_height_mm au-dessus de la table : elle apparaît décalée
@@ -103,7 +119,7 @@ def camera_compensation(x_coordinate: float, y_coordinate: float, geometry: Geom
     d'aplomb de la caméra (camera_x_px, camera_y_px) d'une fraction target_height_mm / camera_height_mm,
     par un calcul de triangles semblables.
 
-    Retour : (x, y) en pixels, entiers.
+    Retour : (x, y) en pixels, flottants non arrondis.
 
     Modèle approximatif, à reprendre : la correction ne tient compte que de triangles semblables.
     """
@@ -119,16 +135,16 @@ def camera_compensation(x_coordinate: float, y_coordinate: float, geometry: Geom
 
     x_compensated = x_coordinate + x_correction
     y_compensated = y_coordinate + y_correction
-    return int(x_compensated), int(y_compensated)
+    return x_compensated, y_compensated
 
 
-def get_direction(x_vect: float, y_vect: float) -> float:
+def get_direction(x_vect: float, y_vect: float) -> float | None:
     """Renvoie l'angle du vecteur (x_vect, y_vect) en degrés, entre 0 et 360.
 
-    Repère image : Y vers le bas. Vecteur nul : renvoie -1.
+    Repère image : Y vers le bas. Renvoie None si le vecteur est nul : pas d'orientation.
     """
     if x_vect == 0 and y_vect == 0:
-        return -1  # vecteur nul : pas d'orientation
+        return None
     return math.degrees(math.atan2(y_vect, x_vect)) % 360
 
 
@@ -157,9 +173,6 @@ def main() -> None:
     # ID de la balise du robot, correspondance ID de balise de la table -> numéro de coin (1 à 4)
     robot_id = constants.robot_id
     table_ids = constants.table_ids
-    # Coins 1 à 4 de la table, initialisés avec initial_table_corners (constants.yml) puis mis à jour
-    # à chaque frame. Un coin caché garde sa dernière position connue.
-    table_corners = [list(corner) for corner in constants.initial_table_corners]
     # Position de la cible en mm, envoyée à Redis
     target = calibration.target_position_mm
 
@@ -180,30 +193,22 @@ def main() -> None:
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, config.camera.width_px)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, config.camera.height_px)
 
+    # 1. Coins de la table : détectés une seule fois, sur la première image. Ils ne bougent pas.
+    ret, first_frame = cap.read()
+    if not ret:
+        raise RuntimeError("Aucune image reçue de la caméra")
+    square = find_table_square(first_frame, detector, table_ids)
+
     while cap.isOpened():
         ret, frame = cap.read()
         if not ret:
             break
 
-        # 1. Balises de la table : on met à jour les coins vus, les coins cachés gardent leur position
-        markers = get_markers(frame, detector)
-        left_corners = get_marker_coordinates(markers, 0)
-        right_corners = get_marker_coordinates(markers, 1)
-        for marker, corner in zip(markers, left_corners):
-            if marker.id in table_ids:
-                table_corners[table_ids[marker.id] - 1] = corner
-
-        # 2. Redressement de l'image. Fait avant les dessins de debug, qui modifient frame.
-        img_wrapped = four_point_transform(frame, np.array(table_corners), config.calibration)
+        # 2. Redressement de l'image, puis dessin du quadrilatère de la table (debug)
+        img_wrapped = four_point_transform(frame, np.array(square), config.calibration)
         height, width, _ = img_wrapped.shape
-
-        # Dessins de debug sur la frame d'origine (contours des balises, coins, numéros, quadrilatère)
-        cv2.aruco.drawDetectedMarkers(frame, [marker.bbox for marker in markers])
-        draw_corners(frame, left_corners)
-        draw_corners(frame, right_corners)
-        draw_numbers(frame, table_corners, [1, 2, 3, 4])
-        show_spec(frame, left_corners)
-        frame_with_square, _ = draw_field(frame, table_corners, [1, 2, 3, 4])
+        draw_numbers(frame, square, [1, 2, 3, 4])
+        frame_with_square, _ = draw_field(frame, square, [1, 2, 3, 4])
 
         # 3. Recherche du robot dans l'image redressée
         markers_foam = get_markers(img_wrapped, detector)
@@ -214,40 +219,39 @@ def main() -> None:
             robot_corners = robot.bbox[0]
             if DEBUG:
                 print("robot aruco corners ", robot_corners)
-            center = get_marker_center_foam(robot)
-            x_coordinate, y_coordinate = center
+            x_coordinate, y_coordinate = get_marker_center_foam(robot)
 
             # Vecteur direction : du milieu du bord gauche (coins 0 et 3) vers le milieu du bord droit (coins 1 et 2)
-            xa, ya = (robot_corners[0] + robot_corners[3]) / 2
-            xb, yb = (robot_corners[1] + robot_corners[2]) / 2
+            xa, ya = ((robot_corners[0] + robot_corners[3]) / 2).tolist()
+            xb, yb = ((robot_corners[1] + robot_corners[2]) / 2).tolist()
 
-            # Compensation de hauteur sur les deux extrémités du vecteur, puis angle en degrés
+            # Compensation de hauteur sur les deux extrémités du vecteur, puis angle en degrés (None si nul)
             xa_compensated, ya_compensated = camera_compensation(xa, ya, geometry)
             xb_compensated, yb_compensated = camera_compensation(xb, yb, geometry)
             x_vect = xb_compensated - xa_compensated
             y_vect = yb_compensated - ya_compensated
-            direction = int(get_direction(x_vect, y_vect))
+            direction = get_direction(x_vect, y_vect)
 
             # Compensation de hauteur du centre, puis passage au repère de la piste en mm
             x_coordinate_comp, y_coordinate_comp = camera_compensation(x_coordinate, y_coordinate, geometry)
             x_coord_mm = geometry.mm_per_px * (x_coordinate_comp - geometry.origin_x)
             y_coord_mm = geometry.mm_per_px * (y_coordinate_comp - geometry.origin_y)
 
-            # Dessins de debug sur le robot
-            draw_corners(img_wrapped, [center])
+            # Dessins de debug sur le robot (cv2 attend des entiers en pixels)
+            draw_corners(img_wrapped, [(x_coordinate, y_coordinate)])
             # Croix rouge sur le centre du robot, avant compensation
-            cv2.line(img_wrapped, (x_coordinate, 0), (x_coordinate, height), (0, 0, 255), 2)
-            cv2.line(img_wrapped, (0, y_coordinate), (width, y_coordinate), (0, 0, 255), 2)
+            cv2.line(img_wrapped, (int(x_coordinate), 0), (int(x_coordinate), height), (0, 0, 255), 2)
+            cv2.line(img_wrapped, (0, int(y_coordinate)), (width, int(y_coordinate)), (0, 0, 255), 2)
             # Vecteurs a (bleu) et b (magenta), tracés depuis l'origine de l'image
-            cv2.line(img_wrapped, (0, 0), (xa_compensated, ya_compensated), (255, 0, 0), 2)
-            cv2.line(img_wrapped, (0, 0), (xb_compensated, yb_compensated), (255, 0, 255), 2)
+            cv2.line(img_wrapped, (0, 0), (int(xa_compensated), int(ya_compensated)), (255, 0, 0), 2)
+            cv2.line(img_wrapped, (0, 0), (int(xb_compensated), int(yb_compensated)), (255, 0, 255), 2)
             draw_numbers(img_wrapped, get_marker_coordinates(markers_foam, 0), [marker.id for marker in markers_foam])
             # Croix verte sur le centre du robot, après compensation
-            cv2.line(img_wrapped, (x_coordinate_comp, 0), (x_coordinate_comp, height), (0, 255, 0), 2)
-            cv2.line(img_wrapped, (0, y_coordinate_comp), (width, y_coordinate_comp), (0, 255, 0), 2)
+            cv2.line(img_wrapped, (int(x_coordinate_comp), 0), (int(x_coordinate_comp), height), (0, 255, 0), 2)
+            cv2.line(img_wrapped, (0, int(y_coordinate_comp)), (width, int(y_coordinate_comp)), (0, 255, 0), 2)
             # Vecteur direction après compensation, copié en (100, 100) pour lecture
-            cv2.line(img_wrapped, (xa_compensated, ya_compensated), (xb_compensated, yb_compensated), (255, 0, 0), 2)
-            cv2.line(img_wrapped, (100, 100), (100 + x_vect, 100 + y_vect), (255, 0, 255), 2)
+            cv2.line(img_wrapped, (int(xa_compensated), int(ya_compensated)), (int(xb_compensated), int(yb_compensated)), (255, 0, 0), 2)
+            cv2.line(img_wrapped, (100, 100), (100 + int(x_vect), 100 + int(y_vect)), (255, 0, 255), 2)
 
             # Affichage de debug avec un autre décalage (326, 217) que l'origine : à ignorer ou supprimer.
             # Ce décalage n'a rien à voir avec origin_x / origin_y.
@@ -256,9 +260,9 @@ def main() -> None:
                 print("y_robot ", y_coordinate - 217)
 
             # Coordonnées (mm) et direction (degrés) affichées sur l'image
-            cv2.putText(img_wrapped, format(int(x_coord_mm)), (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-            cv2.putText(img_wrapped, format(int(y_coord_mm)), (130, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-            cv2.putText(img_wrapped, format(direction), (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
+            cv2.putText(img_wrapped, f"{x_coord_mm:.0f}", (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+            cv2.putText(img_wrapped, f"{y_coord_mm:.0f}", (130, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+            cv2.putText(img_wrapped, "-" if direction is None else f"{direction:.0f}", (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
 
             # Position du robot, puis cible fixe (position et direction de la configuration).
             # Envoyé seulement quand le robot est vu : pas de valeur figée sur les frames sans robot.
@@ -279,10 +283,10 @@ def main() -> None:
         cv2.putText(img_wrapped, 'Y', (153 + geometry.offset_x, 380 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
         cv2.putText(img_wrapped, '0', (190 + geometry.offset_x, 180 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
 
-        # 5. Affichage, puis sortie avec la touche q (waitKey attend 1 ms)
+        # 5. Affichage, puis sortie avec la touche q (waitKey attend 1 ms ; masque 0xFF pour les plateformes qui renvoient plus d'un octet)
         imshow('img_wrapped', img_wrapped)
         imshow('frame_with_square', frame_with_square)
-        if cv2.waitKey(1) == ord('q'):
+        if (cv2.waitKey(1) & 0xFF) == ord('q'):
             break
 
     # Libère la caméra et ferme les fenêtres

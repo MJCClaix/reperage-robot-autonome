@@ -81,7 +81,6 @@ class ConstantsConfig(BaseModel):
     """Constantes du programme (constants.yml)."""
     robot_id: int
     table_ids: dict[int, int]
-    initial_table_corners: list[list[int]]
     target_direction: int
     target_draw_scale: float
     axis_y_length_px: int
@@ -108,5 +107,5 @@ class Config(BaseModel):
             redis=general["redis"],
             camera=general["camera"],
             calibration=_read_yaml(config_dir / "calibration.yml")["calibration"],
-            constants=_read_yaml(config_dir / "constants.yml"),
+            constants=ConstantsConfig.model_validate(_read_yaml(config_dir / "constants.yml")),
         )

@@ -33,7 +33,7 @@ Une fenêtre affiche l'image redressée. Quitter avec la touche `q`.
 | Clé | Contenu |
 |-----|---------|
 | `robot_x`, `robot_y` | position du robot en mm, origine au coin haut-gauche de la piste |
-| `robot_direction` | orientation du robot en degrés (0 à 360) |
+| `robot_direction` | orientation du robot en degrés (0 à 360, flottant). Clé supprimée si l'orientation n'est pas calculable |
 | `target_x`, `target_y` | position de la cible en mm (800, 800) |
 | `target_direction` | direction de la cible (0) |
 
@@ -45,7 +45,9 @@ Les paramètres sont dans le dossier `configs/` :
 
 - `configs.yml` : connexion Redis et caméra (index, résolution).
 - `calibration.yml` : dimensions de la piste, marges, hauteurs de la caméra et de la cible, origine et décalage de la caméra.
-- `constants.yml` : identifiants des balises, coins initiaux de la table, direction de la cible et paramètres d'affichage.
+- `constants.yml` : identifiants des balises, direction de la cible et paramètres d'affichage.
+
+Les quatre balises de table doivent être visibles sur la première image : le programme s'arrête sinon, en indiquant les IDs manquants.
 
 La calibration correspond à une installation précise. Pour une autre installation, il faut
 recalibrer en mesurant les distances réelles (voir `Dimensions piste et accessoires.txt`).
