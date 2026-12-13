@@ -13,7 +13,7 @@ Guide pour Claude Code (claude.ai/code) dans ce dépôt.
 ## Prérequis d'exécution (matériel / services)
 
 - Caméra : index et résolution demandée dans `configs/configs.yml` (section `camera`, index 1, 1920x1080). Sans caméra, le programme lève `RuntimeError("Cannot open camera")`.
-- Écran : la fenêtre `img_wrapped` prend la taille de l'écran principal, lue avec `screeninfo` (`get_monitors()`, premier écran marqué principal, sinon le premier). Sous WSL sans affichage, `get_monitors()` peut échouer.
+- Écran : la fenêtre `img_wrapped` prend la taille de l'écran principal, lue avec `screeninfo` (`get_monitors()`, premier écran marqué principal, sinon le premier). Si `get_monitors()` lève `ScreenInfoError` ou ne renvoie rien, le programme passe en mode headless et le signale par un print. En mode headless, aucune fenêtre n'est ouverte et le programme s'arrête avec Ctrl+C (pas de `q`). La constante `HEADLESS` (`aruco_detection.py`, `False` par défaut) force ce mode.
 - Redis : host, port et db dans `configs/configs.yml` (section `redis`, par défaut `localhost:6379`, db 1). `RedisClient.send` envoie les clés dans un pipeline transactionnel à chaque frame où le robot est vu. Sans serveur Redis, le programme plante à ce moment-là.
 - Aucune connexion TCP : le code TCP d'origine a été retiré.
 

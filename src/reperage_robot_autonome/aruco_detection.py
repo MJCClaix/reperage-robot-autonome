@@ -23,7 +23,7 @@ import math
 from aruco_detection_definitions import *
 import numpy as np
 from pydantic.dataclasses import dataclass
-from screeninfo import get_monitors
+from screeninfo import ScreenInfoError, get_monitors
 
 from reperage_robot_autonome.config_manager import CalibrationConfig, Config
 from reperage_robot_autonome.network import RedisClient
@@ -31,6 +31,8 @@ from reperage_robot_autonome.paths import get_config_dir
 
 # Affiche les prints de debug si True
 DEBUG = True
+# Pas d'affichage OpenCV si True. Passe aussi à True automatiquement si aucun écran n'est trouvé.
+HEADLESS = False
 # Options d'affichage des fenêtres OpenCV
 WINDOW_FLAGS = cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO
 
@@ -160,7 +162,8 @@ def main() -> None:
     """Lit la caméra en boucle, suit le robot et écrit sa position dans Redis.
 
     Affiche l'image redressée (img_wrapped) et l'image avec le quadrilatère de la table.
-    Quitte avec la touche q.
+    Quitte avec la touche q. En mode headless (HEADLESS = True, ou aucun écran détecté),
+    rien n'est affiché : le programme tourne jusqu'à la fin de la caméra (Ctrl+C pour arrêter).
     """
     config = Config.load(get_config_dir())
     calibration = config.calibration
@@ -177,11 +180,22 @@ def main() -> None:
     # Dictionnaire et détecteur, créés une seule fois
     aruco_dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
     detector = cv2.aruco.ArucoDetector(aruco_dictionary, cv2.aruco.DetectorParameters())
-    # Fenêtre d'affichage à la taille de l'écran principal
-    monitors = get_monitors()
-    monitor = next((m for m in monitors if m.is_primary), monitors[0])
-    cv2.namedWindow("img_wrapped", WINDOW_FLAGS)
-    cv2.resizeWindow("img_wrapped", monitor.width, monitor.height)
+    # Fenêtre d'affichage à la taille de l'écran principal. Sans écran (ScreenInfoError), passage en headless.
+    headless = HEADLESS
+    if not headless:
+        try:
+            monitors = get_monitors()
+        except ScreenInfoError:
+            monitors = []
+        if monitors:
+            monitor = next((m for m in monitors if m.is_primary), monitors[0])
+            cv2.namedWindow("img_wrapped", WINDOW_FLAGS)
+            cv2.resizeWindow("img_wrapped", monitor.width, monitor.height)
+        else:
+            headless = True
+            print("Aucun écran détecté : passage en mode headless, rien ne sera affiché.")
+    if headless:
+        print("Mode headless : pas d'affichage OpenCV. Arrêt avec Ctrl+C.")
 
     # Source vidéo : index et résolution dans configs.yml. Pour rejouer un enregistrement, utiliser cv2.VideoCapture(<chemin du fichier>).
     cap = cv2.VideoCapture(config.camera.index)
@@ -282,14 +296,16 @@ def main() -> None:
         cv2.putText(img_wrapped, '0', (190 + geometry.offset_x, 180 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
 
         # 5. Affichage, puis sortie avec la touche q (waitKey attend 1 ms ; masque 0xFF pour les plateformes qui renvoient plus d'un octet)
-        imshow('img_wrapped', img_wrapped)
-        imshow('frame_with_square', frame_with_square)
-        if (cv2.waitKey(1) & 0xFF) == ord('q'):
-            break
+        if not headless:
+            imshow('img_wrapped', img_wrapped)
+            imshow('frame_with_square', frame_with_square)
+            if (cv2.waitKey(1) & 0xFF) == ord('q'):
+                break
 
     # Libère la caméra et ferme les fenêtres
     cap.release()
-    cv2.destroyAllWindows()
+    if not headless:
+        cv2.destroyAllWindows()
 
 
 if __name__ == '__main__':
