@@ -13,7 +13,7 @@ Guide pour Claude Code (claude.ai/code) dans ce dépôt.
 ## Prérequis d'exécution (matériel / services)
 
 - Caméra : index et résolution demandée dans `configs/configs.yml` (section `camera`, index 1, 1920x1080). Sans caméra, le programme lève `RuntimeError("Cannot open camera")`.
-- Écran : la fenêtre `img_wrapped` prend la taille de l'écran principal, lue avec `screeninfo` (`get_monitors()`, premier écran marqué principal, sinon le premier). Si `get_monitors()` lève `ScreenInfoError` ou ne renvoie rien, le programme passe en mode headless et le signale par un print. En mode headless, aucune fenêtre n'est ouverte et le programme s'arrête avec Ctrl+C (pas de `q`). La constante `HEADLESS` (`aruco_detection.py`, `False` par défaut) force ce mode.
+- Écran : la fenêtre `img_wrapped` prend la taille de l'écran principal, lue avec `screeninfo` (`get_monitors()`, premier écran marqué principal, sinon le premier). Si `get_monitors()` lève `ScreenInfoError` ou ne renvoie rien, le programme passe en mode headless et le signale par un print. En mode headless, aucune fenêtre n'est ouverte et le programme s'arrête avec Ctrl+C (pas de `q`). L'option `--headless` force ce mode.
 - Redis : host, port et db dans `configs/configs.yml` (section `redis`, par défaut `localhost:6379`, db 1). `RedisClient.send` envoie les clés dans un pipeline transactionnel à chaque frame où le robot est vu. Sans serveur Redis, le programme plante à ce moment-là.
 - Aucune connexion TCP : le code TCP d'origine a été retiré.
 
@@ -29,7 +29,7 @@ Guide pour Claude Code (claude.ai/code) dans ce dépôt.
 6. **Sortie** : `redis_client.send` écrit `robot_x`, `robot_y`, `robot_direction`, et `target_x`, `target_y`, `target_direction` (cible = `target_position_mm`, direction = `target_direction`), dans un seul pipeline. Si la direction est None, la clé `robot_direction` est supprimée. Envoi seulement quand le robot est vu.
 
 Modules (`src/reperage_robot_autonome/`) :
-- `aruco_detection.py` : script principal. Contient les constantes `DEBUG` et `WINDOW_FLAGS`, la dataclass `Geometry`, `build_geometry`, `get_markers`, `find_table_square`, `camera_compensation`, `get_direction`, `imshow` et `main()`. `main()` charge la configuration et calcule la géométrie : aucun calcul ni objet Pydantic n'est créé au niveau module.
+- `aruco_detection.py` : script principal. Contient la constante `WINDOW_FLAGS`, la dataclass `Geometry`, `build_geometry`, `get_markers`, `find_table_square`, `camera_compensation`, `get_direction`, `imshow`, `parse_args` et `main()`. Les options `--debug` et `--headless` sont lues par `parse_args`. `main()` charge la configuration et calcule la géométrie : aucun calcul ni objet Pydantic n'est créé au niveau module.
 - `aruco_detection_definitions.py` : dataclass Pydantic `ArucoMarker` (`id`, `bbox`) et primitives OpenCV (coins, centre, dessin, quadrilatère, transformation de perspective). Importé avec `from ... import *`.
 - `config_manager.py` : modèles pydantic et `Config.load(config_dir)`, qui lit les trois fichiers YAML.
 - `paths.py` : `get_config_dir()`, le dossier `configs/` à la racine du dépôt.
@@ -50,6 +50,6 @@ Configuration (`configs/`) :
 - **Pas d'arrondi** : positions et angles sont des flottants jusqu'à l'envoi à Redis. Les entiers ne servent qu'à l'affichage (cv2 attend des pixels entiers).
 - **Typage** : `mypy` passe sur `aruco_detection.py`, `network.py`, `config_manager.py` et `paths.py` quand le dossier `src/reperage_robot_autonome` est dans `MYPYPATH` (à cause des imports plats). Pas de mypy configuré dans le dépôt.
 - **Décalage de debug** : `(326, 217)` dans l'affichage de debug n'a rien à voir avec l'origine.
-- **Prints et dessins de debug** : `DEBUG = True` en haut de `aruco_detection.py` active les prints. Les dessins de debug (vecteurs, repères, `frame_with_square`) sont toujours faits. Les commentaires et docstrings sont en français, à conserver.
+- **Prints et dessins de debug** : l'option `--debug` active les prints (passée en paramètre `debug` à `camera_compensation`). Les dessins de debug (vecteurs, repères, `frame_with_square`) sont toujours faits. Les commentaires et docstrings sont en français, à conserver.
 - **Annotations** : toutes les fonctions des modules (`aruco_detection.py`, `aruco_detection_definitions.py`, `network.py`, `config_manager.py`, `paths.py`) sont annotées, y compris `-> None`. `send` accepte des floats, et `robot_direction` peut être `None`.
 - **Positions d'affichage en dur** : les positions des libellés et des textes (`410`, `153`, `10`, `40`, etc.) restent dans le code.

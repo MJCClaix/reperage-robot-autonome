@@ -66,5 +66,11 @@ src/reperage_robot_autonome/
 
 ## Mode debug
 
-`DEBUG = True` en haut de `aruco_detection.py` affiche les valeurs intermédiaires dans la console.
-Passer à `False` pour les désactiver.
+L'option `--debug` affiche les valeurs intermédiaires dans la console :
+
+```
+uv run python src/reperage_robot_autonome/aruco_detection.py --debug
+```
+
+L'option `--headless` désactive tout affichage OpenCV (le programme s'arrête avec Ctrl+C).
+Il passe aussi en headless automatiquement si aucun écran n'est détecté.

@@ -15,9 +15,11 @@ Lancer ce fichier depuis la racine du projet :
 Les modules du projet sont importés par leur nom simple (from aruco_detection_definitions import *) :
 cela ne marche que si src/reperage_robot_autonome/ est dans sys.path, donc en lançant ce fichier directement.
 
-Les prints de debug et les dessins de debug sont activés par DEBUG, en haut du fichier.
+Options en ligne de commande : --debug (prints de debug) et --headless (pas d'affichage OpenCV).
+Les dessins de debug sont toujours faits.
 Les valeurs dérivées de la calibration sont calculées une fois dans main() (build_geometry).
 """
+import argparse
 import math
 
 from aruco_detection_definitions import *
@@ -29,10 +31,6 @@ from reperage_robot_autonome.config_manager import CalibrationConfig, Config
 from reperage_robot_autonome.network import RedisClient
 from reperage_robot_autonome.paths import get_config_dir
 
-# Affiche les prints de debug si True
-DEBUG = True
-# Pas d'affichage OpenCV si True. Passe aussi à True automatiquement si aucun écran n'est trouvé.
-HEADLESS = False
 # Options d'affichage des fenêtres OpenCV
 WINDOW_FLAGS = cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO
 
@@ -111,7 +109,7 @@ def find_table_square(frame: np.ndarray, detector: cv2.aruco.ArucoDetector, tabl
 
 # ─── Calculs géométriques ───
 
-def camera_compensation(x_coordinate: float, y_coordinate: float, geometry: Geometry) -> tuple[float, float]:
+def camera_compensation(x_coordinate: float, y_coordinate: float, geometry: Geometry, debug: bool) -> tuple[float, float]:
     """Corrige la position d'un point de l'image redressée pour la hauteur de la cible.
 
     La cible est posée à target_height_mm au-dessus de la table : elle apparaît décalée
@@ -119,11 +117,12 @@ def camera_compensation(x_coordinate: float, y_coordinate: float, geometry: Geom
     d'aplomb de la caméra (camera_x_px, camera_y_px) d'une fraction target_height_mm / camera_height_mm,
     par un calcul de triangles semblables.
 
+    debug : affiche les coordonnées de la caméra si True (option --debug).
     Retour : (x, y) en pixels, flottants non arrondis.
 
     Modèle approximatif, à reprendre : la correction ne tient compte que de triangles semblables.
     """
-    if DEBUG:
+    if debug:
         print(f"x_camera: {geometry.camera_x_px}")
         print(f"y_camera: {geometry.camera_y_px}")
 
@@ -158,13 +157,23 @@ def imshow(name: str, image: np.ndarray) -> None:
 
 # ─── Boucle principale ───
 
+def parse_args() -> argparse.Namespace:
+    """Lit les options de la ligne de commande : --debug (prints de debug), --headless (pas d'affichage)."""
+    parser = argparse.ArgumentParser(description="Suivi du robot sur la piste par balises ArUco.")
+    parser.add_argument("--debug", action="store_true", help="affiche les prints de debug")
+    parser.add_argument("--headless", action="store_true", help="n'affiche rien avec OpenCV")
+    return parser.parse_args()
+
+
 def main() -> None:
     """Lit la caméra en boucle, suit le robot et écrit sa position dans Redis.
 
     Affiche l'image redressée (img_wrapped) et l'image avec le quadrilatère de la table.
-    Quitte avec la touche q. En mode headless (HEADLESS = True, ou aucun écran détecté),
+    Quitte avec la touche q. En mode headless (option --headless, ou aucun écran détecté),
     rien n'est affiché : le programme tourne jusqu'à la fin de la caméra (Ctrl+C pour arrêter).
     """
+    args = parse_args()
+    debug = args.debug
     config = Config.load(get_config_dir())
     calibration = config.calibration
     constants = config.constants
@@ -181,7 +190,7 @@ def main() -> None:
     aruco_dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
     detector = cv2.aruco.ArucoDetector(aruco_dictionary, cv2.aruco.DetectorParameters())
     # Fenêtre d'affichage à la taille de l'écran principal. Sans écran (ScreenInfoError), passage en headless.
-    headless = HEADLESS
+    headless = args.headless
     if not headless:
         try:
             monitors = get_monitors()
@@ -226,10 +235,10 @@ def main() -> None:
         markers_foam = get_markers(img_wrapped, detector)
         robot = next((marker for marker in markers_foam if marker.id == robot_id), None)
         if robot is not None:
-            if DEBUG:
+            if debug:
                 print("robot found")
             robot_corners = robot.bbox[0]
-            if DEBUG:
+            if debug:
                 print("robot aruco corners ", robot_corners)
             x_coordinate, y_coordinate = get_marker_center_foam(robot)
 
@@ -238,14 +247,14 @@ def main() -> None:
             xb, yb = ((robot_corners[1] + robot_corners[2]) / 2).tolist()
 
             # Compensation de hauteur sur les deux extrémités du vecteur, puis angle en degrés (None si nul)
-            xa_compensated, ya_compensated = camera_compensation(xa, ya, geometry)
-            xb_compensated, yb_compensated = camera_compensation(xb, yb, geometry)
+            xa_compensated, ya_compensated = camera_compensation(xa, ya, geometry, debug)
+            xb_compensated, yb_compensated = camera_compensation(xb, yb, geometry, debug)
             x_vect = xb_compensated - xa_compensated
             y_vect = yb_compensated - ya_compensated
             direction = get_direction(x_vect, y_vect)
 
             # Compensation de hauteur du centre, puis passage au repère de la piste en mm
-            x_coordinate_comp, y_coordinate_comp = camera_compensation(x_coordinate, y_coordinate, geometry)
+            x_coordinate_comp, y_coordinate_comp = camera_compensation(x_coordinate, y_coordinate, geometry, debug)
             x_coord_mm = geometry.mm_per_px * (x_coordinate_comp - geometry.origin_x)
             y_coord_mm = geometry.mm_per_px * (y_coordinate_comp - geometry.origin_y)
 
@@ -267,7 +276,7 @@ def main() -> None:
 
             # Affichage de debug avec un autre décalage (326, 217) que l'origine : à ignorer ou supprimer.
             # Ce décalage n'a rien à voir avec origin_x / origin_y.
-            if DEBUG:
+            if debug:
                 print("x_robot ", x_coordinate - 326)
                 print("y_robot ", y_coordinate - 217)
 
