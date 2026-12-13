@@ -205,6 +205,8 @@ def main() -> None:
             print("Aucun écran détecté : passage en mode headless, rien ne sera affiché.")
     if headless:
         print("Mode headless : pas d'affichage OpenCV. Arrêt avec Ctrl+C.")
+    # Traitements graphiques (dessins, fenêtres) : faits seulement si on affiche
+    display = not headless
 
     # Source vidéo : index et résolution dans configs.yml. Pour rejouer un enregistrement, utiliser cv2.VideoCapture(<chemin du fichier>).
     cap = cv2.VideoCapture(config.camera.index)
@@ -225,11 +227,12 @@ def main() -> None:
         if not ret:
             break
 
-        # 2. Redressement de l'image, puis dessin du quadrilatère de la table (debug)
+        # 2. Redressement de l'image, puis dessin du quadrilatère de la table (affichage seulement)
         img_wrapped = four_point_transform(frame, np.array(square), config.calibration)
         height, width, _ = img_wrapped.shape
-        draw_numbers(frame, square, [1, 2, 3, 4])
-        frame_with_square, _ = draw_field(frame, square, [1, 2, 3, 4])
+        if display:
+            draw_numbers(frame, square, [1, 2, 3, 4])
+            frame_with_square, _ = draw_field(frame, square, [1, 2, 3, 4])
 
         # 3. Recherche du robot dans l'image redressée
         markers_foam = get_markers(img_wrapped, detector)
@@ -258,21 +261,27 @@ def main() -> None:
             x_coord_mm = geometry.mm_per_px * (x_coordinate_comp - geometry.origin_x)
             y_coord_mm = geometry.mm_per_px * (y_coordinate_comp - geometry.origin_y)
 
-            # Dessins de debug sur le robot (cv2 attend des entiers en pixels)
-            draw_corners(img_wrapped, [(x_coordinate, y_coordinate)])
-            # Croix rouge sur le centre du robot, avant compensation
-            cv2.line(img_wrapped, (int(x_coordinate), 0), (int(x_coordinate), height), (0, 0, 255), 2)
-            cv2.line(img_wrapped, (0, int(y_coordinate)), (width, int(y_coordinate)), (0, 0, 255), 2)
-            # Vecteurs a (bleu) et b (magenta), tracés depuis l'origine de l'image
-            cv2.line(img_wrapped, (0, 0), (int(xa_compensated), int(ya_compensated)), (255, 0, 0), 2)
-            cv2.line(img_wrapped, (0, 0), (int(xb_compensated), int(yb_compensated)), (255, 0, 255), 2)
-            draw_numbers(img_wrapped, get_marker_coordinates(markers_foam, 0), [marker.id for marker in markers_foam])
-            # Croix verte sur le centre du robot, après compensation
-            cv2.line(img_wrapped, (int(x_coordinate_comp), 0), (int(x_coordinate_comp), height), (0, 255, 0), 2)
-            cv2.line(img_wrapped, (0, int(y_coordinate_comp)), (width, int(y_coordinate_comp)), (0, 255, 0), 2)
-            # Vecteur direction après compensation, copié en (100, 100) pour lecture
-            cv2.line(img_wrapped, (int(xa_compensated), int(ya_compensated)), (int(xb_compensated), int(yb_compensated)), (255, 0, 0), 2)
-            cv2.line(img_wrapped, (100, 100), (100 + int(x_vect), 100 + int(y_vect)), (255, 0, 255), 2)
+            if display:
+                # Dessins de debug sur le robot (cv2 attend des entiers en pixels)
+                draw_corners(img_wrapped, [(x_coordinate, y_coordinate)])
+                # Croix rouge sur le centre du robot, avant compensation
+                cv2.line(img_wrapped, (int(x_coordinate), 0), (int(x_coordinate), height), (0, 0, 255), 2)
+                cv2.line(img_wrapped, (0, int(y_coordinate)), (width, int(y_coordinate)), (0, 0, 255), 2)
+                # Vecteurs a (bleu) et b (magenta), tracés depuis l'origine de l'image
+                cv2.line(img_wrapped, (0, 0), (int(xa_compensated), int(ya_compensated)), (255, 0, 0), 2)
+                cv2.line(img_wrapped, (0, 0), (int(xb_compensated), int(yb_compensated)), (255, 0, 255), 2)
+                draw_numbers(img_wrapped, get_marker_coordinates(markers_foam, 0), [marker.id for marker in markers_foam])
+                # Croix verte sur le centre du robot, après compensation
+                cv2.line(img_wrapped, (int(x_coordinate_comp), 0), (int(x_coordinate_comp), height), (0, 255, 0), 2)
+                cv2.line(img_wrapped, (0, int(y_coordinate_comp)), (width, int(y_coordinate_comp)), (0, 255, 0), 2)
+                # Vecteur direction après compensation, copié en (100, 100) pour lecture
+                cv2.line(img_wrapped, (int(xa_compensated), int(ya_compensated)), (int(xb_compensated), int(yb_compensated)), (255, 0, 0), 2)
+                cv2.line(img_wrapped, (100, 100), (100 + int(x_vect), 100 + int(y_vect)), (255, 0, 255), 2)
+
+                # Coordonnées (mm) et direction (degrés) affichées sur l'image
+                cv2.putText(img_wrapped, f"{x_coord_mm:.0f}", (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+                cv2.putText(img_wrapped, f"{y_coord_mm:.0f}", (130, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+                cv2.putText(img_wrapped, "-" if direction is None else f"{direction:.0f}", (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
 
             # Affichage de debug avec un autre décalage (326, 217) que l'origine : à ignorer ou supprimer.
             # Ce décalage n'a rien à voir avec origin_x / origin_y.
@@ -280,32 +289,27 @@ def main() -> None:
                 print("x_robot ", x_coordinate - 326)
                 print("y_robot ", y_coordinate - 217)
 
-            # Coordonnées (mm) et direction (degrés) affichées sur l'image
-            cv2.putText(img_wrapped, f"{x_coord_mm:.0f}", (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-            cv2.putText(img_wrapped, f"{y_coord_mm:.0f}", (130, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-            cv2.putText(img_wrapped, "-" if direction is None else f"{direction:.0f}", (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
-
             # Position du robot, puis cible fixe (position et direction de la configuration).
             # Envoyé seulement quand le robot est vu : pas de valeur figée sur les frames sans robot.
             redis_client.send((x_coord_mm, y_coord_mm, direction), (target.x, target.y, constants.target_direction))
 
-        # 4. Repères de la piste (affichés à chaque frame)
-        # Axes depuis l'origine : Y sur axis_y_length_px vers le bas, X jusqu'au bord de la piste
-        cv2.line(img_wrapped, (geometry.origin_x, geometry.origin_y), (geometry.origin_x, constants.axis_y_length_px + geometry.offset_y), (255, 0, 0), 2)
-        cv2.line(img_wrapped, (geometry.origin_x, geometry.origin_y), (calibration.reference_margins_px.x + geometry.offset_x, geometry.origin_y), (255, 0, 0), 2)
-        # Cercle bleu à la cible. Conversion mm -> px avec mm_per_px, inverse de la conversion px -> mm des coordonnées envoyées
-        cv2.circle(
-            img_wrapped,
-            center=(geometry.origin_x + int(target.x / geometry.mm_per_px), geometry.origin_y + int(target.y / geometry.mm_per_px)),
-            radius=5, color=(255, 0, 0), thickness=-1,
-        )
-        # Noms des axes X, Y et de l'origine 0
-        cv2.putText(img_wrapped, 'X', (410 + geometry.offset_x, 153 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
-        cv2.putText(img_wrapped, 'Y', (153 + geometry.offset_x, 380 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
-        cv2.putText(img_wrapped, '0', (190 + geometry.offset_x, 180 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+        if display:
+            # 4. Repères de la piste (affichés à chaque frame)
+            # Axes depuis l'origine : Y sur axis_y_length_px vers le bas, X jusqu'au bord de la piste
+            cv2.line(img_wrapped, (geometry.origin_x, geometry.origin_y), (geometry.origin_x, constants.axis_y_length_px + geometry.offset_y), (255, 0, 0), 2)
+            cv2.line(img_wrapped, (geometry.origin_x, geometry.origin_y), (calibration.reference_margins_px.x + geometry.offset_x, geometry.origin_y), (255, 0, 0), 2)
+            # Cercle bleu à la cible. Conversion mm -> px avec mm_per_px, inverse de la conversion px -> mm des coordonnées envoyées
+            cv2.circle(
+                img_wrapped,
+                center=(geometry.origin_x + int(target.x / geometry.mm_per_px), geometry.origin_y + int(target.y / geometry.mm_per_px)),
+                radius=5, color=(255, 0, 0), thickness=-1,
+            )
+            # Noms des axes X, Y et de l'origine 0
+            cv2.putText(img_wrapped, 'X', (410 + geometry.offset_x, 153 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+            cv2.putText(img_wrapped, 'Y', (153 + geometry.offset_x, 380 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+            cv2.putText(img_wrapped, '0', (190 + geometry.offset_x, 180 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
 
-        # 5. Affichage, puis sortie avec la touche q (waitKey attend 1 ms ; masque 0xFF pour les plateformes qui renvoient plus d'un octet)
-        if not headless:
+            # 5. Affichage, puis sortie avec la touche q (waitKey attend 1 ms ; masque 0xFF pour les plateformes qui renvoient plus d'un octet)
             imshow('img_wrapped', img_wrapped)
             imshow('frame_with_square', frame_with_square)
             if (cv2.waitKey(1) & 0xFF) == ord('q'):
@@ -313,7 +317,7 @@ def main() -> None:
 
     # Libère la caméra et ferme les fenêtres
     cap.release()
-    if not headless:
+    if display:
         cv2.destroyAllWindows()
 
 
