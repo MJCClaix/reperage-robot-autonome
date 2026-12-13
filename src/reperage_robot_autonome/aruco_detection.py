@@ -87,8 +87,6 @@ def get_markers(img: np.ndarray, detector: cv2.aruco.ArucoDetector) -> list[Aruc
     Retour : une ArucoMarker par balise (identifiant et coins). Liste vide si aucune balise n'est trouvée.
     """
     bboxes, ids, _ = detector.detectMarkers(img)
-    if ids is None:
-        return []
     # ids peut être de forme (N, 1) ou (N,) selon la version d'OpenCV : on l'aplatit
     return [ArucoMarker(id=int(marker_id), bbox=bbox) for bbox, marker_id in zip(bboxes, ids.ravel())]
 
@@ -272,10 +270,10 @@ def main() -> None:
         # Axes depuis l'origine : Y sur axis_y_length_px vers le bas, X jusqu'au bord de la piste
         cv2.line(img_wrapped, (geometry.origin_x, geometry.origin_y), (geometry.origin_x, constants.axis_y_length_px + geometry.offset_y), (255, 0, 0), 2)
         cv2.line(img_wrapped, (geometry.origin_x, geometry.origin_y), (calibration.reference_margins_px.x + geometry.offset_x, geometry.origin_y), (255, 0, 0), 2)
-        # Cercle bleu à la cible. Conversion mm -> px avec target_draw_scale, qui n'est pas mm_per_px (2.25) : à harmoniser
+        # Cercle bleu à la cible. Conversion mm -> px avec mm_per_px, inverse de la conversion px -> mm des coordonnées envoyées
         cv2.circle(
             img_wrapped,
-            center=(geometry.origin_x + int(target.x / constants.target_draw_scale), geometry.origin_y + int(target.y / constants.target_draw_scale)),
+            center=(geometry.origin_x + int(target.x / geometry.mm_per_px), geometry.origin_y + int(target.y / geometry.mm_per_px)),
             radius=5, color=(255, 0, 0), thickness=-1,
         )
         # Noms des axes X, Y et de l'origine 0

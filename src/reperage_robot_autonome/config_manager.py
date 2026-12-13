@@ -82,7 +82,6 @@ class ConstantsConfig(BaseModel):
     robot_id: int
     table_ids: dict[int, int]
     target_direction: int
-    target_draw_scale: float
     axis_y_length_px: int
 
 
