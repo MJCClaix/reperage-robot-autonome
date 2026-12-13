@@ -6,3 +6,4 @@ untitled0.py
 .venv
 .idea
 *.rdb
+profiling.csv

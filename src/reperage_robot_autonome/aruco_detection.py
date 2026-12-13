@@ -20,7 +20,11 @@ Les dessins de debug sont toujours faits.
 Les valeurs dérivées de la calibration sont calculées une fois dans main() (build_geometry).
 """
 import argparse
+import atexit
+import csv
 import math
+import time
+from pathlib import Path
 
 from aruco_detection_definitions import *
 import numpy as np
@@ -33,6 +37,8 @@ from reperage_robot_autonome.paths import get_config_dir
 
 # Options d'affichage des fenêtres OpenCV
 WINDOW_FLAGS = cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO
+# Fichier CSV du profiling (temps par étape et par frame), écrit à la fin du programme
+PROFILING_PATH = Path("profiling.csv")
 
 
 @dataclass
@@ -155,6 +161,47 @@ def imshow(name: str, image: np.ndarray) -> None:
     cv2.imshow(name, image)
 
 
+# ─── Profiling ───
+
+class FrameProfiler:
+    """Mesure le temps (ms) de chaque étape de la boucle, frame par frame.
+
+    Usage : start_frame() en début de frame, mark(nom) après chaque étape (le temps
+    écoulé depuis le marqueur précédent est enregistré), end_frame() en fin de frame.
+    save(path) écrit un CSV : une ligne par frame, une colonne par étape, plus total_ms.
+    """
+
+    def __init__(self) -> None:
+        self.rows: list[dict[str, float]] = []
+        self.current: dict[str, float] = {}
+        self._last = time.perf_counter()
+
+    def start_frame(self) -> None:
+        self.current = {}
+        self._last = time.perf_counter()
+
+    def mark(self, stage: str) -> None:
+        now = time.perf_counter()
+        self.current[stage] = (now - self._last) * 1000
+        self._last = now
+
+    def end_frame(self) -> None:
+        self.current["total_ms"] = sum(self.current.values())
+        self.rows.append(self.current)
+
+    def save(self, path: Path) -> None:
+        """Écrit les frames mesurées dans path. Ne fait rien s'il n'y a aucune frame."""
+        if not self.rows:
+            return
+        # Une colonne par étape vue au moins une fois (le robot absent supprime ses étapes)
+        fieldnames = list(dict.fromkeys(stage for row in self.rows for stage in row))
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames, restval="")
+            writer.writeheader()
+            writer.writerows(self.rows)
+        print(f"Profiling écrit dans {path} ({len(self.rows)} frames)")
+
+
 # ─── Boucle principale ───
 
 def parse_args() -> argparse.Namespace:
@@ -215,28 +262,47 @@ def main() -> None:
 
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, config.camera.width_px)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, config.camera.height_px)
+    # Buffer réduit à 1 image pour limiter la latence (pris en charge selon le backend de la caméra)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
     # 1. Coins de la table : détectés une seule fois, sur la première image. Ils ne bougent pas.
     ret, first_frame = cap.read()
     if not ret:
         raise RuntimeError("Aucune image reçue de la caméra")
     square = find_table_square(first_frame, detector, table_ids)
+    # Matrice de redressement calculée une seule fois, car les coins ne bougent pas
+    transform_matrix, warp_size = build_perspective(np.array(square), config.calibration)
+
+    previous_frame_time = time.perf_counter()
+    last_sent: tuple[float, float, float | None] | None = None
+    # Profiling écrit dans PROFILING_PATH à la fin, y compris sur Ctrl+C
+    profiler = FrameProfiler()
+    atexit.register(profiler.save, PROFILING_PATH)
 
     while cap.isOpened():
+        profiler.start_frame()
         ret, frame = cap.read()
         if not ret:
             break
+        profiler.mark("lecture")
+
+        current_frame_time = time.perf_counter()
+        fps = 1 / (current_frame_time - previous_frame_time)
+        previous_frame_time = current_frame_time
 
         # 2. Redressement de l'image, puis dessin du quadrilatère de la table (affichage seulement)
-        img_wrapped = four_point_transform(frame, np.array(square), config.calibration)
+        img_wrapped = apply_perspective(frame, transform_matrix, warp_size)
         height, width, _ = img_wrapped.shape
+        profiler.mark("redressement")
         if display:
             draw_numbers(frame, square, [1, 2, 3, 4])
             frame_with_square, _ = draw_field(frame, square, [1, 2, 3, 4])
+        profiler.mark("dessin_quadrilatere")
 
-        # 3. Recherche du robot dans l'image redressée
+        # 3. Recherche du robot dans l'image redressée, à chaque frame
         markers_foam = get_markers(img_wrapped, detector)
         robot = next((marker for marker in markers_foam if marker.id == robot_id), None)
+        profiler.mark("detection")
         if robot is not None:
             if debug:
                 print("robot found")
@@ -289,9 +355,15 @@ def main() -> None:
                 print("x_robot ", x_coordinate - 326)
                 print("y_robot ", y_coordinate - 217)
 
+            profiler.mark("robot_calcul_dessin")
+
             # Position du robot, puis cible fixe (position et direction de la configuration).
-            # Envoyé seulement quand le robot est vu : pas de valeur figée sur les frames sans robot.
-            redis_client.send((x_coord_mm, y_coord_mm, direction), (target.x, target.y, constants.target_direction))
+            # Envoyé seulement quand le robot est vu et que sa position a changé depuis le dernier envoi.
+            robot_state = (x_coord_mm, y_coord_mm, direction)
+            if robot_state != last_sent:
+                redis_client.send(robot_state, (target.x, target.y, constants.target_direction))
+                last_sent = robot_state
+        profiler.mark("redis")
 
         if display:
             # 4. Repères de la piste (affichés à chaque frame)
@@ -308,12 +380,19 @@ def main() -> None:
             cv2.putText(img_wrapped, 'X', (410 + geometry.offset_x, 153 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
             cv2.putText(img_wrapped, 'Y', (153 + geometry.offset_x, 380 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
             cv2.putText(img_wrapped, '0', (190 + geometry.offset_x, 180 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+            # FPS de la boucle, affichés sur chaque frame
+            cv2.putText(img_wrapped, f"{fps:.1f} FPS", (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+            profiler.mark("dessins_piste")
 
             # 5. Affichage, puis sortie avec la touche q (waitKey attend 1 ms ; masque 0xFF pour les plateformes qui renvoient plus d'un octet)
             imshow('img_wrapped', img_wrapped)
             imshow('frame_with_square', frame_with_square)
-            if (cv2.waitKey(1) & 0xFF) == ord('q'):
+            profiler.mark("affichage")
+            key = cv2.waitKey(1) & 0xFF
+            profiler.mark("waitkey")
+            if key == ord('q'):
                 break
+        profiler.end_frame()
 
     # Libère la caméra et ferme les fenêtres
     cap.release()

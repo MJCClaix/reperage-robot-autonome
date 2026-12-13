@@ -2,7 +2,7 @@
 Fonctions de détection, de transformation et de dessin pour les balises ArUco.
 
 Les dimensions de l'image redressée sont lues dans la section calibration de calibration.yml
-(passée à four_point_transform).
+(passée à build_perspective).
 """
 import cv2
 import numpy as np
@@ -72,6 +72,7 @@ def show_spec(img: np.ndarray, corners: Sequence[tuple[float, float]]) -> None:
 def draw_field(img: np.ndarray, corners: Sequence[tuple[float, float]], ids: Sequence[int]) -> tuple[np.ndarray, bool]:
     """Colore en semi-transparent le quadrilatère formé par les balises 1 à 4.
 
+    Modifie img en place, et seulement dans le rectangle englobant le quadrilatère (plus rapide).
     Ne fait rien si on n'a pas exactement 4 coins. Lève ValueError si l'un des
     identifiants 1 à 4 manque dans ids.
 
@@ -86,15 +87,17 @@ def draw_field(img: np.ndarray, corners: Sequence[tuple[float, float]], ids: Seq
 
         # fillPoly attend des entiers : arrondi uniquement pour l'affichage
         contours = np.array(markers_sorted, dtype=np.int32)
-        overlay = img.copy()
-        cv2.fillPoly(overlay, pts=[contours], color=(255, 215, 0))
+        # Travail seulement dans le rectangle englobant le quadrilatère
+        x, y, w, h = cv2.boundingRect(contours)
+        region = img[y:y + h, x:x + w]
+        overlay = region.copy()
+        cv2.fillPoly(overlay, pts=[contours - [x, y]], color=(255, 215, 0))
         alpha = 0.4  # opacité du remplissage
-        img_new = cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0)
+        img[y:y + h, x:x + w] = cv2.addWeighted(overlay, alpha, region, 1 - alpha, 0)
         square_found = True
     else:
-        img_new = img
         square_found = False
-    return img_new, square_found
+    return img, square_found
 
 
 # ─── Transformation de perspective ───
@@ -118,8 +121,8 @@ def order_points(pts: np.ndarray) -> np.ndarray:
     return rect
 
 
-def four_point_transform(image: np.ndarray, pts: np.ndarray, calibration: CalibrationConfig) -> np.ndarray:
-    """Redresse l'image vue depuis les 4 points de pts (les balises de la table).
+def build_perspective(pts: np.ndarray, calibration: CalibrationConfig) -> tuple[np.ndarray, tuple[int, int]]:
+    """Calcule une seule fois la matrice de redressement à partir des 4 points de pts (les balises de la table).
 
     Les dimensions viennent de la section calibration de calibration.yml :
     - margins.side_px : marge latérale, à gauche et à droite de la piste ;
@@ -127,6 +130,8 @@ def four_point_transform(image: np.ndarray, pts: np.ndarray, calibration: Calibr
     - margins.bottom_px : marge sous les balises du bas ;
     - track.width_px : largeur entre les balises du bas ;
     - track.real_height_mm / track.real_width_mm : proportion qui donne la hauteur de la piste.
+
+    Retour : (matrice, (largeur, hauteur)) de l'image redressée, à passer à apply_perspective.
     Taille de sortie : (max_width + 2 * side_px) x (max_height + top_px + bottom_px).
     """
     margins = calibration.margins
@@ -141,5 +146,10 @@ def four_point_transform(image: np.ndarray, pts: np.ndarray, calibration: Calibr
         [max_width + margins.side_px, max_height + margins.top_px],
         [margins.side_px, max_height + margins.top_px]], dtype="float32")
     transform_matrix = cv2.getPerspectiveTransform(rect, dst)
-    warped = cv2.warpPerspective(image, transform_matrix, (max_width + 2 * margins.side_px, max_height + margins.top_px + margins.bottom_px))
-    return warped
+    output_size = (max_width + 2 * margins.side_px, max_height + margins.top_px + margins.bottom_px)
+    return transform_matrix, output_size
+
+
+def apply_perspective(image: np.ndarray, transform_matrix: np.ndarray, output_size: tuple[int, int]) -> np.ndarray:
+    """Redresse image avec la matrice calculée par build_perspective. Appelée à chaque frame."""
+    return cv2.warpPerspective(image, transform_matrix, output_size)
