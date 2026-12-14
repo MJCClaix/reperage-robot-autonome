@@ -20,11 +20,9 @@ Les dessins de debug sont toujours faits.
 Les valeurs dérivées de la calibration sont calculées une fois dans main() (build_geometry).
 """
 import argparse
-import atexit
-import csv
 import math
+import threading
 import time
-from pathlib import Path
 
 from aruco_detection_definitions import *
 import numpy as np
@@ -37,8 +35,8 @@ from reperage_robot_autonome.paths import get_config_dir
 
 # Options d'affichage des fenêtres OpenCV
 WINDOW_FLAGS = cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO
-# Fichier CSV du profiling (temps par étape et par frame), écrit à la fin du programme
-PROFILING_PATH = Path("profiling.csv")
+# Traitement des événements de fenêtre et de la touche q toutes les N frames (en affichage seulement)
+KEY_POLL_PERIOD = 5
 
 
 @dataclass
@@ -72,6 +70,9 @@ def build_geometry(calibration: CalibrationConfig) -> Geometry:
     # Point d'aplomb de la caméra dans le repère de l'image redressée (décalages de camera_offset_mm)
     camera_x_px = calibration.camera_offset_mm.x / mm_per_px + calibration.track.width_px / 2 + calibration.margins.side_px
     camera_y_px = sum(part / mm_per_px for part in calibration.camera_offset_mm.y_parts) + max_height + calibration.margins.top_px
+    h_foam_px = calibration.robot.target_height_mm / mm_per_px
+    h_camera_px = calibration.camera.height_mm / mm_per_px
+
     return Geometry(
         mm_per_px=mm_per_px,
         max_height=max_height,
@@ -82,8 +83,8 @@ def build_geometry(calibration: CalibrationConfig) -> Geometry:
         camera_x_px=camera_x_px,
         camera_y_px=camera_y_px,
         # Hauteurs de la cible et de la caméra converties de mm en pixels
-        h_foam_px=calibration.robot.target_height_mm / mm_per_px,
-        h_camera_px=calibration.camera.height_mm / mm_per_px,
+        h_foam_px=h_foam_px,
+        h_camera_px=h_camera_px,
     )
 
 
@@ -161,45 +162,44 @@ def imshow(name: str, image: np.ndarray) -> None:
     cv2.imshow(name, image)
 
 
-# ─── Profiling ───
+# ─── Lecture de la caméra ───
 
-class FrameProfiler:
-    """Mesure le temps (ms) de chaque étape de la boucle, frame par frame.
+class LatestFrameReader:
+    """Lit la caméra dans un thread et ne garde que la dernière image.
 
-    Usage : start_frame() en début de frame, mark(nom) après chaque étape (le temps
-    écoulé depuis le marqueur précédent est enregistré), end_frame() en fin de frame.
-    save(path) écrit un CSV : une ligne par frame, une colonne par étape, plus total_ms.
+    La boucle principale traite l'image pendant que le thread lit la suivante, au lieu
+    d'attendre la caméra puis de traiter. read() attend qu'une nouvelle image soit disponible,
+    et renvoie None quand la caméra ne fournit plus d'images.
     """
 
-    def __init__(self) -> None:
-        self.rows: list[dict[str, float]] = []
-        self.current: dict[str, float] = {}
-        self._last = time.perf_counter()
+    def __init__(self, cap: cv2.VideoCapture) -> None:
+        self.cap = cap
+        self.frame: np.ndarray | None = None
+        self.new_frame = threading.Event()
+        self.running = True
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
 
-    def start_frame(self) -> None:
-        self.current = {}
-        self._last = time.perf_counter()
+    def _run(self) -> None:
+        while self.running:
+            ret, frame = self.cap.read()
+            if not ret:
+                self.frame = None
+                self.new_frame.set()
+                break
+            self.frame = frame
+            self.new_frame.set()
 
-    def mark(self, stage: str) -> None:
-        now = time.perf_counter()
-        self.current[stage] = (now - self._last) * 1000
-        self._last = now
+    def read(self) -> np.ndarray | None:
+        """Attend la prochaine image et la renvoie, ou None si la caméra s'est arrêtée."""
+        self.new_frame.wait()
+        self.new_frame.clear()
+        return self.frame
 
-    def end_frame(self) -> None:
-        self.current["total_ms"] = sum(self.current.values())
-        self.rows.append(self.current)
-
-    def save(self, path: Path) -> None:
-        """Écrit les frames mesurées dans path. Ne fait rien s'il n'y a aucune frame."""
-        if not self.rows:
-            return
-        # Une colonne par étape vue au moins une fois (le robot absent supprime ses étapes)
-        fieldnames = list(dict.fromkeys(stage for row in self.rows for stage in row))
-        with open(path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames, restval="")
-            writer.writeheader()
-            writer.writerows(self.rows)
-        print(f"Profiling écrit dans {path} ({len(self.rows)} frames)")
+    def stop(self) -> None:
+        """Arrête le thread de lecture avant de libérer la caméra."""
+        self.running = False
+        self.thread.join(timeout=2)
 
 
 # ─── Boucle principale ───
@@ -274,17 +274,15 @@ def main() -> None:
     transform_matrix, warp_size = build_perspective(np.array(square), config.calibration)
 
     previous_frame_time = time.perf_counter()
+    frame_index = 0
     last_sent: tuple[float, float, float | None] | None = None
-    # Profiling écrit dans PROFILING_PATH à la fin, y compris sur Ctrl+C
-    profiler = FrameProfiler()
-    atexit.register(profiler.save, PROFILING_PATH)
 
-    while cap.isOpened():
-        profiler.start_frame()
-        ret, frame = cap.read()
-        if not ret:
+    reader = LatestFrameReader(cap)
+    while True:
+        frame_index += 1
+        frame = reader.read()
+        if frame is None:
             break
-        profiler.mark("lecture")
 
         current_frame_time = time.perf_counter()
         fps = 1 / (current_frame_time - previous_frame_time)
@@ -293,16 +291,13 @@ def main() -> None:
         # 2. Redressement de l'image, puis dessin du quadrilatère de la table (affichage seulement)
         img_wrapped = apply_perspective(frame, transform_matrix, warp_size)
         height, width, _ = img_wrapped.shape
-        profiler.mark("redressement")
         if display:
             draw_numbers(frame, square, [1, 2, 3, 4])
             frame_with_square, _ = draw_field(frame, square, [1, 2, 3, 4])
-        profiler.mark("dessin_quadrilatere")
 
         # 3. Recherche du robot dans l'image redressée, à chaque frame
         markers_foam = get_markers(img_wrapped, detector)
         robot = next((marker for marker in markers_foam if marker.id == robot_id), None)
-        profiler.mark("detection")
         if robot is not None:
             if debug:
                 print("robot found")
@@ -355,7 +350,6 @@ def main() -> None:
                 print("x_robot ", x_coordinate - 326)
                 print("y_robot ", y_coordinate - 217)
 
-            profiler.mark("robot_calcul_dessin")
 
             # Position du robot, puis cible fixe (position et direction de la configuration).
             # Envoyé seulement quand le robot est vu et que sa position a changé depuis le dernier envoi.
@@ -363,7 +357,6 @@ def main() -> None:
             if robot_state != last_sent:
                 redis_client.send(robot_state, (target.x, target.y, constants.target_direction))
                 last_sent = robot_state
-        profiler.mark("redis")
 
         if display:
             # 4. Repères de la piste (affichés à chaque frame)
@@ -382,19 +375,18 @@ def main() -> None:
             cv2.putText(img_wrapped, '0', (190 + geometry.offset_x, 180 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
             # FPS de la boucle, affichés sur chaque frame
             cv2.putText(img_wrapped, f"{fps:.1f} FPS", (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
-            profiler.mark("dessins_piste")
 
-            # 5. Affichage, puis sortie avec la touche q (waitKey attend 1 ms ; masque 0xFF pour les plateformes qui renvoient plus d'un octet)
+            # 5. Affichage, puis sortie avec la touche q. pollKey n'attend pas (waitKey(1) attendait ~17 ms sous Windows)
+            # et traite quand même les événements de la fenêtre ; masque 0xFF pour les plateformes qui renvoient plus d'un octet
             imshow('img_wrapped', img_wrapped)
             imshow('frame_with_square', frame_with_square)
-            profiler.mark("affichage")
-            key = cv2.waitKey(1) & 0xFF
-            profiler.mark("waitkey")
-            if key == ord('q'):
+            # Événements de la fenêtre et touche q seulement toutes les KEY_POLL_PERIOD frames : sous Windows,
+            # pollKey attend ~15 ms à chaque appel
+            if frame_index % KEY_POLL_PERIOD == 0 and (cv2.pollKey() & 0xFF) == ord('q'):
                 break
-        profiler.end_frame()
 
     # Libère la caméra et ferme les fenêtres
+    reader.stop()
     cap.release()
     if display:
         cv2.destroyAllWindows()

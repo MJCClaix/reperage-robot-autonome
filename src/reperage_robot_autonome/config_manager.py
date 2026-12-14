@@ -33,6 +33,12 @@ class MarginsConfig(BaseModel):
     bottom_px: int
 
 
+class FieldConfig(BaseModel):
+    """Piste (tapis) : dimensions réelles en mm."""
+    real_width_mm: float
+    real_height_mm: float
+
+
 class TrackConfig(BaseModel):
     """Piste : largeur en pixels de l'image redressée et dimensions réelles en mm."""
     width_px: int
@@ -68,6 +74,7 @@ class CameraOffsetConfig(BaseModel):
 class CalibrationConfig(BaseModel):
     """Section calibration de calibration.yml."""
     margins: MarginsConfig
+    field: FieldConfig
     track: TrackConfig
     camera: CalibrationCameraConfig
     robot: RobotConfig

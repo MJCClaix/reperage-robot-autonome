@@ -6,6 +6,10 @@ calibration:
     side_px: 500        # entre le bord de l'image et la piste (côtés gauche et droit)
     top_px: 500         # au-dessus des balises du haut
     bottom_px: 300      # sous les balises du bas
+  # Piste (tapis) : les balises sont centrées dessus, à 600 mm des bords
+  field:
+    real_width_mm: 3000
+    real_height_mm: 2000
   track:
     width_px: 800           # largeur entre les balises du bas, dans l'image redressée
     real_width_mm: 1800     # distance réelle correspondante (proportion pour mm_per_px)

@@ -7,7 +7,6 @@ Guide pour Claude Code (claude.ai/code) dans ce dépôt.
 - Projet géré avec `uv` (Python 3.14, voir `.python-version` et `pyproject.toml`). Installer / synchroniser l'environnement : `uv sync`. Lancer du code uniquement via `uv run ...` (pas de Python système).
 - Depuis WSL, ne pas lancer Python directement : passer par PowerShell (`powershell.exe -Command "cd '<chemin Windows>'; uv run ..."`), voir la mémoire utilisateur.
 - Lancer la détection (boucle caméra + affichage OpenCV, quitter avec `q`) : `uv run python src/reperage_robot_autonome/aruco_detection.py`. C'est le vrai programme. Le script `reperage-robot-autonome` de `pyproject.toml` pointe sur `__init__.py:main`, qui est un `print` de template et ne sert à rien.
-- Profiling : `FrameProfiler` (`aruco_detection.py`) mesure le temps de chaque étape de la boucle. Le CSV `profiling.csv` (dans le dossier de lancement, ignoré par git) est écrit à la fin du programme, y compris sur Ctrl+C, une ligne par frame.
 - Pas de tests ni de linter configurés. Aucune commande de test à lancer.
 - Git : branche de travail `timeo`, remote `origin`. Quand l'utilisateur demande un commit, pousser aussi (voir les règles globales).
 
