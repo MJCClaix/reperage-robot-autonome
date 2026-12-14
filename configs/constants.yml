@@ -15,5 +15,5 @@ table_ids:
 # Direction envoyée pour la cible (degrés)
 target_direction: 0
 
-# Longueur de l'axe Y affiché sur l'image redressée (px)
-axis_y_length_px: 333
+# Longueur des axes X et Y affichés depuis l'origine sur l'image redressée (px)
+axis_length_px: 150

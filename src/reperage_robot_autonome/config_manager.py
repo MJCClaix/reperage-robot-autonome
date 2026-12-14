@@ -62,6 +62,12 @@ class PointConfig(BaseModel):
     y: int
 
 
+class OriginTagConfig(BaseModel):
+    """Balise qui définit l'origine de la piste (coin haut-gauche) : son identifiant et son centre en mm."""
+    id: int
+    position_mm: PointConfig
+
+
 class CameraOffsetConfig(BaseModel):
     """Décalage du point d'aplomb de la caméra, en mm, par rapport aux bords de la piste.
 
@@ -78,8 +84,7 @@ class CalibrationConfig(BaseModel):
     track: TrackConfig
     camera: CalibrationCameraConfig
     robot: RobotConfig
-    origin_px: PointConfig
-    reference_margins_px: PointConfig
+    origin_tag: OriginTagConfig
     camera_offset_mm: CameraOffsetConfig
     target_position_mm: PointConfig
 
@@ -89,7 +94,7 @@ class ConstantsConfig(BaseModel):
     robot_id: int
     table_ids: dict[int, int]
     target_direction: int
-    axis_y_length_px: int
+    axis_length_px: int
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:

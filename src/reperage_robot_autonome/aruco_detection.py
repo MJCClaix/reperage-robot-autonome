@@ -47,26 +47,24 @@ class Geometry:
     """
     mm_per_px: float
     max_height: int
-    offset_x: int
-    offset_y: int
-    origin_x: int
-    origin_y: int
+    origin_x: float
+    origin_y: float
     camera_x_px: float
     camera_y_px: float
     h_foam_px: float
     h_camera_px: float
 
 
-def build_geometry(calibration: CalibrationConfig) -> Geometry:
-    """Calcule les grandeurs géométriques à partir de la section calibration."""
-    # mm par pixel (1800 mm / 800 px avec calibration.yml)
-    mm_per_px = calibration.track.real_width_mm / calibration.track.width_px
+def mm_per_px_of(calibration: CalibrationConfig) -> float:
+    """Millimètres par pixel de l'image redressée (1800 mm / 800 px avec calibration.yml)."""
+    return calibration.track.real_width_mm / calibration.track.width_px
+
+
+def build_geometry(calibration: CalibrationConfig, origin_x: float, origin_y: float) -> Geometry:
+    """Calcule les grandeurs géométriques à partir de la section calibration et de l'origine trouvée dans l'image."""
+    mm_per_px = mm_per_px_of(calibration)
     # Hauteur de l'image redressée entre les balises du bas et du haut (pixels)
     max_height = int(calibration.track.width_px * calibration.track.real_height_mm / calibration.track.real_width_mm)
-    # Origine de la piste : origin_px est mesurée pour les marges de référence (reference_margins_px).
-    # On la décale quand les marges changent, pour que les coordonnées en mm restent les mêmes.
-    offset_x = calibration.margins.side_px - calibration.reference_margins_px.x
-    offset_y = calibration.margins.top_px - calibration.reference_margins_px.y
     # Point d'aplomb de la caméra dans le repère de l'image redressée (décalages de camera_offset_mm)
     camera_x_px = calibration.camera_offset_mm.x / mm_per_px + calibration.track.width_px / 2 + calibration.margins.side_px
     camera_y_px = sum(part / mm_per_px for part in calibration.camera_offset_mm.y_parts) + max_height + calibration.margins.top_px
@@ -76,10 +74,8 @@ def build_geometry(calibration: CalibrationConfig) -> Geometry:
     return Geometry(
         mm_per_px=mm_per_px,
         max_height=max_height,
-        offset_x=offset_x,
-        offset_y=offset_y,
-        origin_x=calibration.origin_px.x + offset_x,
-        origin_y=calibration.origin_px.y + offset_y,
+        origin_x=origin_x,
+        origin_y=origin_y,
         camera_x_px=camera_x_px,
         camera_y_px=camera_y_px,
         # Hauteurs de la cible et de la caméra converties de mm en pixels
@@ -98,20 +94,40 @@ def get_markers(img: np.ndarray, detector: cv2.aruco.ArucoDetector) -> list[Aruc
     return [ArucoMarker(id=int(marker_id), bbox=bbox) for bbox, marker_id in zip(bboxes, ids.ravel())]
 
 
-def find_table_square(frame: np.ndarray, detector: cv2.aruco.ArucoDetector, table_ids: dict[int, int]) -> list[tuple[float, float]]:
-    """Repère les coins de la table sur une image et renvoie les 4 coins, dans l'ordre des coins 1 à 4.
+def find_table_markers(frame: np.ndarray, detector: cv2.aruco.ArucoDetector, table_ids: dict[int, int]) -> dict[int, ArucoMarker]:
+    """Repère les balises de la table sur une image. Renvoie {id de balise : ArucoMarker}.
 
     Lève RuntimeError si une des balises de table n'est pas visible sur cette image.
     """
-    markers = get_markers(frame, detector)
-    table_corners: dict[int, tuple[float, float]] = {}
-    for marker, corner in zip(markers, get_marker_coordinates(markers, 0)):
-        if marker.id in table_ids:
-            table_corners[table_ids[marker.id]] = corner
-    missing_ids = [marker_id for marker_id, coin in table_ids.items() if coin not in table_corners]
+    table_markers = {marker.id: marker for marker in get_markers(frame, detector) if marker.id in table_ids}
+    missing_ids = sorted(set(table_ids) - set(table_markers))
     if missing_ids:
-        raise RuntimeError(f"Balises de table non vues sur la première image : IDs {sorted(missing_ids)}")
-    return [table_corners[coin] for coin in (1, 2, 3, 4)]
+        raise RuntimeError(f"Balises de table non vues sur la première image : IDs {missing_ids}")
+    return table_markers
+
+
+def find_origin_px(table_markers: dict[int, ArucoMarker], transform_matrix: np.ndarray, calibration: CalibrationConfig) -> tuple[float, float]:
+    """Origine de la piste (coin haut-gauche) dans l'image redressée, en pixels.
+
+    Les coins des balises de la table sont projetés dans l'image redressée. La taille d'une balise
+    se mesure sur ses côtés (moyenne des 4 côtés de chaque balise), sa demi-taille sert de décalage.
+    Le point de référence d'une balise est son coin 0 (celui du quadrilatère). Il s'agit du coin
+    inférieur droit : le centre de la balise est donc à -demi-balise en x et en y de ce point.
+    Origine = centre de la balise de référence - sa position dans le repère de la piste (mm, converti en px).
+    """
+    warped_corners = {
+        marker_id: cv2.perspectiveTransform(marker.bbox[0].reshape(-1, 1, 2).astype(np.float32), transform_matrix).reshape(-1, 2)
+        for marker_id, marker in table_markers.items()
+    }
+    side_px = float(np.mean([np.linalg.norm(corners - np.roll(corners, -1, axis=0), axis=1).mean() for corners in warped_corners.values()]))
+    half_side_px = side_px / 2
+    ref_x, ref_y = warped_corners[calibration.origin_tag.id][0]
+    mm_per_px = mm_per_px_of(calibration)
+    position = calibration.origin_tag.position_mm
+    return (
+        float(ref_x) - half_side_px - position.x / mm_per_px,
+        float(ref_y) - half_side_px - position.y / mm_per_px,
+    )
 
 
 # ─── Calculs géométriques ───
@@ -224,7 +240,6 @@ def main() -> None:
     config = Config.load(get_config_dir())
     calibration = config.calibration
     constants = config.constants
-    geometry = build_geometry(calibration)
     redis_client = RedisClient(config.redis)
 
     # ID de la balise du robot, correspondance ID de balise de la table -> numéro de coin (1 à 4)
@@ -269,9 +284,14 @@ def main() -> None:
     ret, first_frame = cap.read()
     if not ret:
         raise RuntimeError("Aucune image reçue de la caméra")
-    square = find_table_square(first_frame, detector, table_ids)
+    table_markers = find_table_markers(first_frame, detector, table_ids)
+    coin_to_id = {coin: marker_id for marker_id, coin in table_ids.items()}
+    square = [get_marker_coordinates([table_markers[coin_to_id[coin]]], 0)[0] for coin in (1, 2, 3, 4)]
     # Matrice de redressement calculée une seule fois, car les coins ne bougent pas
     transform_matrix, warp_size = build_perspective(np.array(square), config.calibration)
+    # Origine de la piste dans l'image redressée, mesurée une seule fois à partir des balises de la table
+    origin_x, origin_y = find_origin_px(table_markers, transform_matrix, calibration)
+    geometry = build_geometry(calibration, origin_x, origin_y)
 
     previous_frame_time = time.perf_counter()
     frame_index = 0
@@ -359,20 +379,21 @@ def main() -> None:
                 last_sent = robot_state
 
         if display:
-            # 4. Repères de la piste (affichés à chaque frame)
-            # Axes depuis l'origine : Y sur axis_y_length_px vers le bas, X jusqu'au bord de la piste
-            cv2.line(img_wrapped, (geometry.origin_x, geometry.origin_y), (geometry.origin_x, constants.axis_y_length_px + geometry.offset_y), (255, 0, 0), 2)
-            cv2.line(img_wrapped, (geometry.origin_x, geometry.origin_y), (calibration.reference_margins_px.x + geometry.offset_x, geometry.origin_y), (255, 0, 0), 2)
+            # 4. Repères de la piste (affichés à chaque frame). cv2 attend des entiers : arrondi pour l'affichage seulement
+            ox, oy = int(geometry.origin_x), int(geometry.origin_y)
+            # Axes X et Y depuis l'origine, de longueur axis_length_px (px)
+            cv2.line(img_wrapped, (ox, oy), (ox + constants.axis_length_px, oy), (255, 0, 0), 2)
+            cv2.line(img_wrapped, (ox, oy), (ox, oy + constants.axis_length_px), (255, 0, 0), 2)
             # Cercle bleu à la cible. Conversion mm -> px avec mm_per_px, inverse de la conversion px -> mm des coordonnées envoyées
             cv2.circle(
                 img_wrapped,
-                center=(geometry.origin_x + int(target.x / geometry.mm_per_px), geometry.origin_y + int(target.y / geometry.mm_per_px)),
+                center=(ox + int(target.x / geometry.mm_per_px), oy + int(target.y / geometry.mm_per_px)),
                 radius=5, color=(255, 0, 0), thickness=-1,
             )
-            # Noms des axes X, Y et de l'origine 0
-            cv2.putText(img_wrapped, 'X', (410 + geometry.offset_x, 153 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
-            cv2.putText(img_wrapped, 'Y', (153 + geometry.offset_x, 380 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
-            cv2.putText(img_wrapped, '0', (190 + geometry.offset_x, 180 + geometry.offset_y), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+            # Noms des axes X, Y et de l'origine 0, placés par rapport à l'origine
+            cv2.putText(img_wrapped, 'X', (ox + 123, oy - 33), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+            cv2.putText(img_wrapped, 'Y', (ox - 134, oy + 194), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+            cv2.putText(img_wrapped, '0', (ox - 97, oy - 6), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
             # FPS de la boucle, affichés sur chaque frame
             cv2.putText(img_wrapped, f"{fps:.1f} FPS", (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
 

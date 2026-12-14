@@ -19,14 +19,13 @@ calibration:
   robot:
     target_height_mm: 218   # hauteur de la cible ArUco posée sur le robot
 
-  # Origine de la piste dans l'image redressée, pour les marges de référence ci-dessous
-  origin_px:
-    x: 287
-    y: 186
-  # Marges de référence pour lesquelles origin_px a été mesuré
-  reference_margins_px:
-    x: 400
-    y: 300
+  # Origine de la piste (coin haut-gauche) : calculée à partir de cette balise dans l'image redressée.
+  # position_mm = centre de la balise dans le repère de la piste (Dimensions piste et accessoires.txt)
+  origin_tag:
+    id: 23
+    position_mm:
+      x: 575
+      y: 570
   # Point d'aplomb de la caméra, par rapport aux bords de la piste
   camera_offset_mm:
     x: -40
