@@ -9,10 +9,10 @@ en Y on est nickel !
 
 
 
-hcamera = 1640
-y = 200 camera -> bords piste
-X = 40 camera -> centre piste gauche
-hrobot 350
+hcamera = 1000
+y = 770 camera -> bords piste (200 + 570 dans calibration.yml)
+X = -40 camera -> centre piste gauche
+hrobot 218
 
 dimensions piste
 3000*2000
