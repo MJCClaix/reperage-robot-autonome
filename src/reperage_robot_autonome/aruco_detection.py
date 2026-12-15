@@ -24,7 +24,7 @@ import math
 import threading
 import time
 
-from aruco_detection_definitions import *
+from .aruco_detection_definitions import *
 import numpy as np
 from pydantic.dataclasses import dataclass
 from screeninfo import ScreenInfoError, get_monitors
@@ -225,6 +225,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Suivi du robot sur la piste par balises ArUco.")
     parser.add_argument("--debug", action="store_true", help="affiche les prints de debug")
     parser.add_argument("--headless", action="store_true", help="n'affiche rien avec OpenCV")
+    parser.add_argument("--detect-periode", type=int, default=1, help="spécifie la periode de détection du robot")
     return parser.parse_args()
 
 
@@ -237,6 +238,7 @@ def main() -> None:
     """
     args = parse_args()
     debug = args.debug
+    detect_periode = args.detect_periode
     config = Config.load(get_config_dir())
     calibration = config.calibration
     constants = config.constants
@@ -298,6 +300,7 @@ def main() -> None:
     last_sent: tuple[float, float, float | None] | None = None
 
     reader = LatestFrameReader(cap)
+    x_coordinate, y_coordinate = 0, 0
     while True:
         frame_index += 1
         frame = reader.read()
@@ -324,7 +327,9 @@ def main() -> None:
             robot_corners = robot.bbox[0]
             if debug:
                 print("robot aruco corners ", robot_corners)
-            x_coordinate, y_coordinate = get_marker_center_foam(robot)
+
+            if frame_index % detect_periode == 0:
+                x_coordinate, y_coordinate = get_marker_center_foam(robot)
 
             # Vecteur direction : du milieu du bord gauche (coins 0 et 3) vers le milieu du bord droit (coins 1 et 2)
             xa, ya = ((robot_corners[0] + robot_corners[3]) / 2).tolist()
