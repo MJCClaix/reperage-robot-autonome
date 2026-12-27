@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class RedisConfig(BaseModel):
@@ -95,6 +95,7 @@ class ConstantsConfig(BaseModel):
     table_ids: dict[int, int]
     target_direction: int
     axis_length_px: int
+    robot_search_size_px: int = Field(gt=0)
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:

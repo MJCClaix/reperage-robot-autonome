@@ -2,9 +2,10 @@
 Suivi du robot sur la piste à partir de balises ArUco.
 
 Au démarrage, le programme repère une seule fois les 4 balises fixes de la table (IDs 20 à 23),
-sur la première image. Ensuite, pour chaque image de la caméra, il :
-  1. redresse l'image pour obtenir une vue de dessus de la piste ;
-  2. repère le robot (balise robot_id, voir constants.yml) et calcule sa position (mm) et son orientation (degrés) ;
+sur la première image où elles sont toutes visibles. Ensuite, pour chaque image de la caméra, il :
+  1. repère le robot (balise robot_id, voir constants.yml) dans l'image redressée (vue de dessus de la piste),
+     d'abord près de sa position précédente, puis dans toute l'image s'il n'y est pas ;
+  2. calcule sa position (mm) et son orientation (degrés) ;
   3. écrit ces valeurs dans Redis.
 
 Repère de la piste (après redressement) : origine au coin haut-gauche de la piste,
@@ -35,8 +36,8 @@ from reperage_robot_autonome.paths import get_config_dir
 
 # Options d'affichage des fenêtres OpenCV
 WINDOW_FLAGS = cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO
-# Traitement des événements de fenêtre et de la touche q toutes les N frames (en affichage seulement)
-KEY_POLL_PERIOD = 5
+# Durée maximale (secondes) d'attente d'une image où les 4 balises de la table sont visibles, au démarrage
+TABLE_MARKERS_TIMEOUT = 15.0
 
 
 @dataclass
@@ -94,16 +95,61 @@ def get_markers(img: np.ndarray, detector: cv2.aruco.ArucoDetector) -> list[Aruc
     return [ArucoMarker(id=int(marker_id), bbox=bbox) for bbox, marker_id in zip(bboxes, ids.ravel())]
 
 
-def find_table_markers(frame: np.ndarray, detector: cv2.aruco.ArucoDetector, table_ids: dict[int, int]) -> dict[int, ArucoMarker]:
-    """Repère les balises de la table sur une image. Renvoie {id de balise : ArucoMarker}.
+def find_table_markers(cap: cv2.VideoCapture, detector: cv2.aruco.ArucoDetector, table_ids: dict[int, int], timeout: float = TABLE_MARKERS_TIMEOUT) -> dict[int, ArucoMarker]:
+    """Lit la caméra jusqu'à une image où toutes les balises de la table sont visibles. Renvoie {id de balise : ArucoMarker}.
 
-    Lève RuntimeError si une des balises de table n'est pas visible sur cette image.
+    Les premières images d'une caméra ne sont pas toujours exploitables : softcam (simulateur) livre une image
+    noire tant que le simulateur n'a pas envoyé la sienne, et une vraie caméra règle encore son exposition.
+    Les 4 balises doivent être vues sur la même image, pour que leurs positions soient cohérentes.
+
+    Lève RuntimeError si cela n'arrive pas avant timeout secondes.
     """
-    table_markers = {marker.id: marker for marker in get_markers(frame, detector) if marker.id in table_ids}
-    missing_ids = sorted(set(table_ids) - set(table_markers))
-    if missing_ids:
-        raise RuntimeError(f"Balises de table non vues sur la première image : IDs {missing_ids}")
-    return table_markers
+    deadline = time.perf_counter() + timeout
+    frame_count = 0
+    missing_ids = sorted(table_ids)
+    while time.perf_counter() < deadline:
+        ret, frame = cap.read()
+        if not ret:
+            # Pas encore d'image : courte pause pour ne pas occuper le processeur
+            time.sleep(0.05)
+            continue
+        frame_count += 1
+        table_markers = {marker.id: marker for marker in get_markers(frame, detector) if marker.id in table_ids}
+        missing_ids = sorted(set(table_ids) - set(table_markers))
+        if not missing_ids:
+            return table_markers
+        if frame_count == 1:
+            print(f"Balises de table non vues sur la première image (IDs {missing_ids}) : nouvel essai pendant {timeout:.0f} s au plus.")
+
+    if frame_count == 0:
+        raise RuntimeError(f"Aucune image reçue de la caméra en {timeout:.0f} s")
+    raise RuntimeError(f"Balises de table non vues en {timeout:.0f} s ({frame_count} images) : IDs {missing_ids} absents de la dernière image")
+
+
+def find_robot(
+    frame: np.ndarray, transform_matrix: np.ndarray, warp_size: tuple[int, int], detector: cv2.aruco.ArucoDetector,
+    robot_id: int, previous_center: tuple[float, float] | None, search_size: int,
+) -> ArucoMarker | None:
+    """Cherche la balise du robot dans frame. Renvoie ses coins dans le repère de l'image redressée, ou None.
+
+    Entre deux images le robot bouge peu : si sa position précédente est connue (previous_center, en pixels de
+    l'image redressée), seul un carré de search_size pixels autour d'elle est redressé et analysé. S'il n'y est
+    pas, la recherche est refaite sur toute l'image, avec la même frame : le robot n'est jamais vu en retard.
+    """
+    if previous_center is not None:
+        # Coin haut-gauche du carré, gardé dans l'image redressée. Entier : les pixels sont les mêmes que dans l'image entière
+        left, top = (
+            max(0, min(round(center - search_size / 2), size - search_size))
+            for center, size in zip(previous_center, warp_size)
+        )
+        translation = np.array([[1, 0, -left], [0, 1, -top], [0, 0, 1]], dtype=np.float64)
+        area = apply_perspective(frame, translation @ transform_matrix, (search_size, search_size))
+        for marker in get_markers(area, detector):
+            if marker.id == robot_id:
+                return ArucoMarker(id=marker.id, bbox=marker.bbox + np.array([left, top], dtype=np.float32))
+
+    img_wrapped = apply_perspective(frame, transform_matrix, warp_size)
+    return next((marker for marker in get_markers(img_wrapped, detector) if marker.id == robot_id), None)
 
 
 def find_origin_px(table_markers: dict[int, ArucoMarker], transform_matrix: np.ndarray, calibration: CalibrationConfig) -> tuple[float, float]:
@@ -171,9 +217,20 @@ def get_direction(x_vect: float, y_vect: float) -> float | None:
 
 
 def imshow(name: str, image: np.ndarray) -> None:
-    """Affiche image dans la fenêtre name, en recréant la fenêtre si elle a été fermée."""
+    """Affiche image dans la fenêtre name, en recréant la fenêtre si elle a été fermée.
+
+    L'image est d'abord réduite à la taille de la fenêtre : cv2.resize est bien plus rapide
+    que la réduction faite par Windows au moment de repeindre la fenêtre.
+    """
     if cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) < 1:
         cv2.namedWindow(name, WINDOW_FLAGS)
+
+    height, width = image.shape[:2]
+    _, _, window_width, window_height = cv2.getWindowImageRect(name)
+    scale = min(window_width / width, window_height / height)
+    # Taille nulle ou négative : fenêtre réduite ou pas encore dessinée, l'image est donnée telle quelle
+    if 0 < scale < 1:
+        image = cv2.resize(image, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_LINEAR)
 
     cv2.imshow(name, image)
 
@@ -280,11 +337,8 @@ def main() -> None:
     # Buffer réduit à 1 image pour limiter la latence (pris en charge selon le backend de la caméra)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
-    # 1. Coins de la table : détectés une seule fois, sur la première image. Ils ne bougent pas.
-    ret, first_frame = cap.read()
-    if not ret:
-        raise RuntimeError("Aucune image reçue de la caméra")
-    table_markers = find_table_markers(first_frame, detector, table_ids)
+    # 1. Coins de la table : détectés une seule fois, sur la première image où ils sont tous visibles. Ils ne bougent pas.
+    table_markers = find_table_markers(cap, detector, table_ids)
     coin_to_id = {coin: marker_id for marker_id, coin in table_ids.items()}
     square = [get_marker_coordinates([table_markers[coin_to_id[coin]]], 0)[0] for coin in (1, 2, 3, 4)]
     # Matrice de redressement calculée une seule fois, car les coins ne bougent pas
@@ -292,14 +346,17 @@ def main() -> None:
     # Origine de la piste dans l'image redressée, mesurée une seule fois à partir des balises de la table
     origin_x, origin_y = find_origin_px(table_markers, transform_matrix, calibration)
     geometry = build_geometry(calibration, origin_x, origin_y)
+    # Numéros des balises de la table et leurs positions dans l'image redressée (affichage seulement)
+    table_labels = [coin_to_id[coin] for coin in (1, 2, 3, 4)]
+    table_points = cv2.perspectiveTransform(np.array(square, dtype=np.float32).reshape(-1, 1, 2), transform_matrix).reshape(-1, 2).tolist()
 
     previous_frame_time = time.perf_counter()
-    frame_index = 0
     last_sent: tuple[float, float, float | None] | None = None
+    # Centre du robot sur l'image précédente (pixels de l'image redressée), None s'il n'y était pas visible
+    previous_center: tuple[float, float] | None = None
 
     reader = LatestFrameReader(cap)
     while True:
-        frame_index += 1
         frame = reader.read()
         if frame is None:
             break
@@ -308,17 +365,17 @@ def main() -> None:
         fps = 1 / (current_frame_time - previous_frame_time)
         previous_frame_time = current_frame_time
 
-        # 2. Redressement de l'image, puis dessin du quadrilatère de la table (affichage seulement)
-        img_wrapped = apply_perspective(frame, transform_matrix, warp_size)
-        height, width, _ = img_wrapped.shape
+        # 2. Recherche du robot, à chaque frame. Faite avant les dessins, qui modifient frame
+        robot = find_robot(frame, transform_matrix, warp_size, detector, robot_id, previous_center, constants.robot_search_size_px)
+        previous_center = None if robot is None else get_marker_center_foam(robot)
+
+        # 3. Redressement de toute l'image et dessin du quadrilatère de la table (affichage seulement)
         if display:
+            img_wrapped = apply_perspective(frame, transform_matrix, warp_size)
+            height, width, _ = img_wrapped.shape
             draw_numbers(frame, square, [1, 2, 3, 4])
             frame_with_square, _ = draw_field(frame, square, [1, 2, 3, 4])
 
-        # 3. Recherche du robot dans l'image redressée, à chaque frame
-        markers_foam = get_markers(img_wrapped, detector)
-
-        robot = next((marker for marker in markers_foam if marker.id == robot_id), None)
         if robot is not None:
             if debug:
                 print("robot found")
@@ -353,7 +410,7 @@ def main() -> None:
                 # Vecteurs a (bleu) et b (magenta), tracés depuis l'origine de l'image
                 cv2.line(img_wrapped, (0, 0), (int(xa_compensated), int(ya_compensated)), (255, 0, 0), 2)
                 cv2.line(img_wrapped, (0, 0), (int(xb_compensated), int(yb_compensated)), (255, 0, 255), 2)
-                draw_numbers(img_wrapped, get_marker_coordinates(markers_foam, 0), [marker.id for marker in markers_foam])
+                draw_numbers(img_wrapped, get_marker_coordinates([robot], 0) + table_points, [robot_id] + table_labels)
                 # Croix verte sur le centre du robot, après compensation
                 cv2.line(img_wrapped, (int(x_coordinate_comp), 0), (int(x_coordinate_comp), height), (0, 255, 0), 2)
                 cv2.line(img_wrapped, (0, int(y_coordinate_comp)), (width, int(y_coordinate_comp)), (0, 255, 0), 2)
@@ -399,13 +456,13 @@ def main() -> None:
             # FPS de la boucle, affichés sur chaque frame
             cv2.putText(img_wrapped, f"{fps:.1f} FPS", (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
 
-            # 5. Affichage, puis sortie avec la touche q. pollKey n'attend pas (waitKey(1) attendait ~17 ms sous Windows)
-            # et traite quand même les événements de la fenêtre ; masque 0xFF pour les plateformes qui renvoient plus d'un octet
+            # 5. Affichage, puis sortie avec la touche q
             imshow('img_wrapped', img_wrapped)
             imshow('frame_with_square', frame_with_square)
-            # Événements de la fenêtre et touche q seulement toutes les KEY_POLL_PERIOD frames : sous Windows,
-            # pollKey attend ~15 ms à chaque appel
-            if frame_index % KEY_POLL_PERIOD == 0 and (cv2.pollKey() & 0xFF) == ord('q'):
+            # pollKey à chaque frame : c'est lui qui repeint les fenêtres. Appelé moins souvent, l'affichage
+            # saute des images et les FPS écrits à l'écran ne correspondent plus à ce qu'on voit.
+            # Masque 0xFF pour les plateformes qui renvoient plus d'un octet
+            if (cv2.pollKey() & 0xFF) == ord('q'):
                 break
 
     # Libère la caméra et ferme les fenêtres

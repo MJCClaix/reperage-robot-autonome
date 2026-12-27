@@ -17,3 +17,7 @@ target_direction: 0
 
 # Longueur des axes X et Y affichés depuis l'origine sur l'image redressée (px)
 axis_length_px: 150
+
+# Côté du carré où le robot est cherché en premier, autour de sa position précédente (px de l'image redressée).
+# Plus grand : suit un robot plus rapide. Plus petit : recherche moins coûteuse.
+robot_search_size_px: 300
