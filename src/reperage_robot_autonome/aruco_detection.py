@@ -47,7 +47,6 @@ class Geometry:
     Les longueurs en pixels sont dans le repère de l'image redressée.
     """
     mm_per_px: float
-    max_height: int
     origin_x: float
     origin_y: float
     camera_x_px: float
@@ -64,17 +63,14 @@ def mm_per_px_of(calibration: CalibrationConfig) -> float:
 def build_geometry(calibration: CalibrationConfig, origin_x: float, origin_y: float) -> Geometry:
     """Calcule les grandeurs géométriques à partir de la section calibration et de l'origine trouvée dans l'image."""
     mm_per_px = mm_per_px_of(calibration)
-    # Hauteur de l'image redressée entre les balises du bas et du haut (pixels)
-    max_height = int(calibration.track.width_px * calibration.track.real_height_mm / calibration.track.real_width_mm)
-    # Point d'aplomb de la caméra dans le repère de l'image redressée (décalages de camera_offset_mm)
-    camera_x_px = calibration.camera_offset_mm.x / mm_per_px + calibration.track.width_px / 2 + calibration.margins.side_px
-    camera_y_px = sum(part / mm_per_px for part in calibration.camera_offset_mm.y_parts) + max_height + calibration.margins.top_px
+    # Point d'aplomb de la caméra : du repère de la piste (mm) à celui de l'image redressée (px), avec la même origine que le robot
+    camera_x_px = origin_x + calibration.camera.position_mm.x / mm_per_px
+    camera_y_px = origin_y + calibration.camera.position_mm.y / mm_per_px
     h_foam_px = calibration.robot.target_height_mm / mm_per_px
     h_camera_px = calibration.camera.height_mm / mm_per_px
 
     return Geometry(
         mm_per_px=mm_per_px,
-        max_height=max_height,
         origin_x=origin_x,
         origin_y=origin_y,
         camera_x_px=camera_x_px,
@@ -189,7 +185,8 @@ def camera_compensation(x_coordinate: float, y_coordinate: float, geometry: Geom
     debug : affiche les coordonnées de la caméra si True (option --debug).
     Retour : (x, y) en pixels, flottants non arrondis.
 
-    Modèle approximatif, à reprendre : la correction ne tient compte que de triangles semblables.
+    Le calcul est exact pour une caméra sans distorsion : sa précision dépend de la position et de la hauteur
+    de la caméra et de la hauteur de la cible, données dans calibration.yml.
     """
     if debug:
         print(f"x_camera: {geometry.camera_x_px}")
@@ -307,7 +304,10 @@ def main() -> None:
 
     # Dictionnaire et détecteur, créés une seule fois
     aruco_dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-    detector = cv2.aruco.ArucoDetector(aruco_dictionary, cv2.aruco.DetectorParameters())
+    detector_parameters = cv2.aruco.DetectorParameters()
+    # Coins des balises affinés sous le pixel (par défaut, OpenCV ne les affine pas) : position et angle plus précis
+    detector_parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    detector = cv2.aruco.ArucoDetector(aruco_dictionary, detector_parameters)
     # Fenêtre d'affichage à la taille de l'écran principal. Sans écran (ScreenInfoError), passage en headless.
     headless = args.headless
     if not headless:

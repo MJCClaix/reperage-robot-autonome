@@ -14,22 +14,22 @@ calibration:
     width_px: 800           # largeur entre les balises du bas, dans l'image redressée
     real_width_mm: 1800     # distance réelle correspondante (proportion pour mm_per_px)
     real_height_mm: 800     # distance réelle entre les balises du bas et du haut (proportion pour max_height)
+  # Caméra : mesures du simulateur (scene_model.py). À remesurer pour une vraie caméra.
   camera:
-    height_mm: 1000         # hauteur de la caméra au-dessus de la table
+    height_mm: 1200         # hauteur de la caméra au-dessus de la table
+    position_mm:            # point de la table à la verticale de la caméra, dans le repère de la piste
+      x: 1500               # centre de la piste
+      y: 2040               # 40 mm derrière le bord du bas
   robot:
-    target_height_mm: 218   # hauteur de la cible ArUco posée sur le robot
+    target_height_mm: 220   # hauteur de la cible ArUco au-dessus de la table (châssis de 218 mm + garde au sol)
 
   # Origine de la piste (coin haut-gauche) : calculée à partir de cette balise dans l'image redressée.
-  # position_mm = centre de la balise dans le repère de la piste (Dimensions piste et accessoires.txt)
+  # position_mm = centre de la balise dans le repère de la piste (tapis 2027 : à 600 mm des bords)
   origin_tag:
     id: 23
     position_mm:
-      x: 575
-      y: 570
-  # Point d'aplomb de la caméra, par rapport aux bords de la piste
-  camera_offset_mm:
-    x: -40
-    y_parts: [200, 570]     # ajoutés l'un à l'autre pour donner le décalage en Y
+      x: 600
+      y: 600
   # Position de la cible en mm dans le repère de la piste
   target_position_mm:
     x: 800

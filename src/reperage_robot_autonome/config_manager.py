@@ -46,9 +46,16 @@ class TrackConfig(BaseModel):
     real_height_mm: float
 
 
+class PointConfig(BaseModel):
+    """Point en pixels (origine, marges de référence) ou en mm (cible)."""
+    x: int
+    y: int
+
+
 class CalibrationCameraConfig(BaseModel):
-    """Caméra dans calibration.yml : hauteur au-dessus de la table."""
+    """Caméra dans calibration.yml : hauteur au-dessus de la table et point d'aplomb dans le repère de la piste (mm)."""
     height_mm: float
+    position_mm: PointConfig
 
 
 class RobotConfig(BaseModel):
@@ -56,25 +63,10 @@ class RobotConfig(BaseModel):
     target_height_mm: float
 
 
-class PointConfig(BaseModel):
-    """Point en pixels (origine, marges de référence) ou en mm (cible)."""
-    x: int
-    y: int
-
-
 class OriginTagConfig(BaseModel):
     """Balise qui définit l'origine de la piste (coin haut-gauche) : son identifiant et son centre en mm."""
     id: int
     position_mm: PointConfig
-
-
-class CameraOffsetConfig(BaseModel):
-    """Décalage du point d'aplomb de la caméra, en mm, par rapport aux bords de la piste.
-
-    y_parts sont ajoutés l'un à l'autre pour donner le décalage en Y.
-    """
-    x: float
-    y_parts: list[float]
 
 
 class CalibrationConfig(BaseModel):
@@ -85,7 +77,6 @@ class CalibrationConfig(BaseModel):
     camera: CalibrationCameraConfig
     robot: RobotConfig
     origin_tag: OriginTagConfig
-    camera_offset_mm: CameraOffsetConfig
     target_position_mm: PointConfig
 
 

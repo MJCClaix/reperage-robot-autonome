@@ -44,7 +44,7 @@ Les valeurs du robot ne sont écrites que lorsque la balise du robot est vue.
 Les paramètres sont dans le dossier `configs/` :
 
 - `configs.yml` : connexion Redis et caméra (index, résolution).
-- `calibration.yml` : dimensions de la piste, marges, hauteurs de la caméra et de la cible, origine et décalage de la caméra.
+- `calibration.yml` : dimensions de la piste, marges, position et hauteur de la caméra, hauteur de la cible, balise d'origine.
 - `constants.yml` : identifiants des balises, direction de la cible, taille de la zone de recherche du robot et paramètres d'affichage.
 
 Les quatre balises de table doivent être visibles ensemble dans les 15 secondes qui suivent l'ouverture de la caméra : le programme s'arrête sinon, en indiquant les IDs manquants.
