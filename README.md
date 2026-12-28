@@ -23,7 +23,7 @@ uv sync
 Depuis la racine du projet :
 
 ```bash
-uv run python src/reperage_robot_autonome/aruco_detection.py
+uv run -m reperage_robot_autonome.main
 ```
 
 Une fenêtre affiche l'image redressée. Quitter avec la touche `q`.
@@ -57,11 +57,15 @@ recalibrer en mesurant les distances réelles (voir `Dimensions piste et accesso
 ```
 configs/                       fichiers de configuration (YAML)
 src/reperage_robot_autonome/
-    aruco_detection.py         programme principal (boucle caméra, calcul de position)
-    aruco_detection_definitions.py   primitives OpenCV (coins, dessin, perspective)
-    config_manager.py          modèles de configuration (pydantic)
+    main.py                    programme principal (options, boucle caméra)
+    camera.py                  ouverture et lecture de la caméra
+    markers.py                 détection des balises ArUco
+    table.py                   balises de la table et géométrie de l'image redressée
+    robot.py                   recherche du robot, calcul de sa position et de son orientation
+    display.py                 fenêtres et dessins OpenCV
     network.py                 envoi des positions vers Redis
-    paths.py                   chemin du dossier configs/
+    config_manager.py          modèles de configuration (pydantic)
+    paths.py                   chemins d'accès (dossier configs/)
 ```
 
 ## Mode debug
@@ -69,7 +73,7 @@ src/reperage_robot_autonome/
 L'option `--debug` affiche les valeurs intermédiaires dans la console :
 
 ```
-uv run python src/reperage_robot_autonome/aruco_detection.py --debug
+uv run -m reperage_robot_autonome.main --debug
 ```
 
 L'option `--headless` désactive tout affichage OpenCV (le programme s'arrête avec Ctrl+C).

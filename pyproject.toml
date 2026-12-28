@@ -15,9 +15,6 @@ dependencies = [
     "screeninfo>=0.8.1",
 ]
 
-[project.scripts]
-reperage-robot-autonome = "reperage_robot_autonome:main"
-
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
